@@ -13,7 +13,7 @@ services:
       - key: DEBUG
         value: "False"
       - key: ALLOWED_HOSTS
-        value: ".onrender.com"
+        value: ".onrender.com,api.campus-bite.site"
       - key: DATABASE_URL
         sync: false
       - key: DIRECT_URL
