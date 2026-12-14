@@ -19,3 +19,11 @@ class EmailLoginTests(APITestCase):
 		)
 
 		self.assertEqual(response.status_code, 200)
+		access_token = response.cookies.get('access-token')
+		self.assertIsNotNone(access_token)
+
+		user_response = self.client.get(
+			'/api/v1/auth/user/',
+			HTTP_AUTHORIZATION=f'Bearer {access_token.value}',
+		)
+		self.assertEqual(user_response.status_code, 200)
