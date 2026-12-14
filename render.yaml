@@ -14,6 +14,8 @@ services:
         value: "False"
       - key: ALLOWED_HOSTS
         value: ".onrender.com,api.campus-bite.site"
+      - key: FRONTEND_URL
+        value: "https://www.campus-bite.site"
       - key: DATABASE_URL
         sync: false
       - key: DIRECT_URL
