@@ -180,7 +180,7 @@ REST_AUTH = {
     'JWT_AUTH_COOKIE': 'access-token',
     'JWT_AUTH_REFRESH_COOKIE': 'refresh-token',
     'JWT_AUTH_HTTPONLY': True,
-    'JWT_AUTH_SECURE': os.getenv("JWT_AUTH_SECURE", "True").lower()
+    'JWT_AUTH_SECURE': os.getenv("JWT_AUTH_SECURE", "False" if DEBUG else "True").lower()
     in {"true", "1", "yes", "on"},
     'JWT_AUTH_SAMESITE': 'Lax',
     'REGISTER_SERIALIZER': 'api.serializers.CustomRegisterSerializer',
@@ -214,6 +214,10 @@ REST_FRAMEWORK = {
 ACCOUNT_SIGNUP_FIELDS = ['email*', 'username*', 'password1*', 'password2*']
 ACCOUNT_UNIQUE_EMAIL = True
 ACCOUNT_LOGIN_METHODS = {'username', 'email'}
+AUTHENTICATION_BACKENDS = [
+    'django.contrib.auth.backends.ModelBackend',
+    'allauth.account.auth_backends.AuthenticationBackend',
+]
 
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
