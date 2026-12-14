@@ -44,6 +44,7 @@ ALLOWED_HOSTS = [
 # Application definition
 
 INSTALLED_APPS = [
+    'jazzmin',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -152,6 +153,7 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+STATICFILES_DIRS = [BASE_DIR / "static"]
 
 STORAGES = {
     "default": {
@@ -229,3 +231,14 @@ if DEBUG:
 
 CORS_ALLOWED_CREDENTIALS = True
 CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
+
+JAZZMIN_SETTINGS = {
+    "site_title": "CampusBite Admin",
+    "site_header": "CampusBite Admin",
+    "site_brand": "CampusBite",
+    "welcome_sign": "Welcome to CampusBite Admin",
+    "copyright": "CampusBite © 2026",
+    "site_logo": "images/favicon-32x32.png",
+    "site_icon": "images/favicon.ico",
+    "show_ui_builder": True
+}
