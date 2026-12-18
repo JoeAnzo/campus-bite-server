@@ -1,9 +1,25 @@
 from django.urls import path, include
-from .views import GoogleLogin
+from rest_framework.routers import DefaultRouter
+from .views import (
+    GoogleLogin,
+    MarketPriceViewSet,
+    ResendEmailOTPView,
+    UserProfileView,
+    VerifyEmailOTPView,
+    health_check,
+)
+
+router = DefaultRouter()
+router.register(r'market-prices',MarketPriceViewSet,basename="market-price")
 
 urlpatterns = [
     # ...
-    path('api/v1/auth/', include('dj_rest_auth.urls')),
-    path('api/v1/auth/registration/', include('dj_rest_auth.registration.urls')),
-    path('api/v1/auth/google/', GoogleLogin.as_view(), name='google_login'),
+    path('auth/', include('dj_rest_auth.urls')),
+    path('auth/registration/', include('dj_rest_auth.registration.urls')),
+    path('auth/email/verify/', VerifyEmailOTPView.as_view(), name='email-otp-verify'),
+    path('auth/email/resend/', ResendEmailOTPView.as_view(), name='email-otp-resend'),
+    path('auth/google/', GoogleLogin.as_view(), name='google_login'),
+    path('health/',health_check,name="health-check"),
+    path('profile/', UserProfileView.as_view(), name='user-profile'),
+    path('',include(router.urls)),
 ]

@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     buildCommand: bash build.sh
-    startCommand: UV_NO_SYNC=1 uv run gunicorn campusbite.wsgi:application --bind 0.0.0.0:$PORT
+    startCommand: UV_NO_SYNC=1 uv run gunicorn campusbite.wsgi:application --access-logfile - --error-logfile --bind 0.0.0.0:$PORT
     envVars:
       - key: PYTHON_VERSION
         value: "3.14.10"
@@ -22,6 +22,20 @@ services:
         sync: false
       - key: JWT_AUTH_SECURE
         value: "True"
+      - key: EMAIL_HOST
+        value: smtp.resend.com
+      - key: EMAIL_PORT
+        value: "2587"
+      - key: EMAIL_HOST_USER
+        value: resend
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: EMAIL_USE_TLS
+        value: "True"
+      - key: EMAIL_USE_SSL
+        value: "False"
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
       - key: CLIENT_ID
         sync: false
       - key: SECRET
@@ -33,4 +47,16 @@ services:
       - key: DJANGO_SUPERUSER_USERNAME
         sync: false
       - key: DJANGO_SUPERUSER_PASSWORD
+        sync: false
+      - key: NEON_STORAGE_BUCKET
+        sync: false
+      - key: NEON_STORAGE_ENDPOINT
+        sync: false
+      - key: NEON_STORAGE_ACCESS_KEY_ID
+        sync: false
+      - key: NEON_STORAGE_SECRET_ACCESS_KEY
+        sync: false
+      - key: NEON_STORAGE_REGION
+        sync: false
+      - key: SENTRY_DSN
         sync: false

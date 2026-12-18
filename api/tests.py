@@ -1,5 +1,17 @@
+import os
+from datetime import timedelta
+from io import StringIO
+from unittest.mock import Mock, patch
+
 from django.contrib.auth import get_user_model
+from django.core import mail
+from django.core.management import call_command
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from rest_framework.test import APITestCase
+from allauth.account.models import EmailAddress
+from .models import EmailOTP, MarketPrice, UserProfile
+from .storage import upload_image_to_neon
 
 
 class EmailLoginTests(APITestCase):
@@ -10,6 +22,13 @@ class EmailLoginTests(APITestCase):
 			username='campusbite_student',
 			email=email,
 			password='TestPassword123!',
+		)
+		user = user_model.objects.get(username='campusbite_student')
+		EmailAddress.objects.create(
+			user=user,
+			email=email,
+			primary=True,
+			verified=True,
 		)
 
 		response = self.client.post(
@@ -27,3 +46,160 @@ class EmailLoginTests(APITestCase):
 			HTTP_AUTHORIZATION=f'Bearer {access_token.value}',
 		)
 		self.assertEqual(user_response.status_code, 200)
+
+
+class BackendModelAndProfileTests(APITestCase):
+	def setUp(self):
+		self.user = get_user_model().objects.create_user(
+			username='profile_student',
+			email='profile@example.com',
+			password='TestPassword123!',
+		)
+		self.client.force_authenticate(self.user)
+
+	def test_profile_endpoint_creates_profile_and_supports_patch(self):
+		response = self.client.get('/api/v1/profile/')
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response.data['email'], self.user.email)
+		self.assertIsNotNone(UserProfile.objects.filter(user=self.user).first())
+
+		response = self.client.patch(
+			'/api/v1/profile/',
+			{'avatar_url': 'https://example.com/avatar.png'},
+			format='json',
+		)
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response.data['avatar_url'], 'https://example.com/avatar.png')
+
+	def test_email_otp_generation_matches_four_digit_field(self):
+		otp = EmailOTP.generate_for_user(self.user)
+		self.assertEqual(len(otp.code), 4)
+		self.assertTrue(otp.code.isdigit())
+
+	def test_market_price_string_uses_item_name(self):
+		item = MarketPrice.objects.create(
+			item_name='Beans',
+			price='2500.00',
+			quantity=1,
+			unit='kg',
+		)
+		self.assertIn('Beans', str(item))
+
+	def test_superuser_command_uses_the_same_fallback_username_for_lookup_and_create(self):
+		with patch.dict(os.environ, {
+			'DJANGO_SUPERUSER_EMAIL': 'operator@example.com',
+			'DJANGO_SUPERUSER_PASSWORD': 'TestPassword123!',
+			'DJANGO_SUPERUSER_USERNAME': '',
+		}):
+			call_command('create_superuser', stdout=StringIO())
+			call_command('create_superuser', stdout=StringIO())
+
+		user_model = get_user_model()
+		self.assertEqual(
+			user_model.objects.filter(username='operator').count(),
+			1,
+		)
+
+	def test_image_upload_uses_s3_key_parameter_and_configured_bucket(self):
+		file_obj = SimpleUploadedFile('avatar.png', b'png-data', content_type='image/png')
+		s3_client = Mock()
+
+		with (
+			override_settings(
+				NEON_STORAGE_ENDPOINT='https://storage.example.com/',
+				NEON_STORAGE_ACCESS_KEY_ID='access-key',
+				NEON_STORAGE_SECRET_ACCESS_KEY='secret-key',
+				NEON_STORAGE_REGION='us-east-1',
+				NEON_STORAGE_BUCKET='campusbite',
+			),
+			patch('api.storage.get_neon_s3_client', return_value=s3_client),
+		):
+			url = upload_image_to_neon(file_obj, folder='avatars')
+
+		upload_arguments = s3_client.put_object.call_args.kwargs
+		self.assertEqual(url.split('/')[2], 'storage.example.com')
+		self.assertEqual(upload_arguments['Bucket'], 'campusbite')
+		self.assertIn('Key', upload_arguments)
+		self.assertNotIn('key', upload_arguments)
+
+
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+class EmailOTPFlowTests(APITestCase):
+	def test_registration_requires_otp_and_verification_enables_login(self):
+		email = 'otpstudent@example.com'
+		password = 'TestPassword123!'
+		registration_response = self.client.post(
+			'/api/v1/auth/registration/',
+			{
+				'username': 'otp_student',
+				'email': email,
+				'password1': password,
+				'password2': password,
+			},
+			format='json',
+		)
+
+		self.assertEqual(registration_response.status_code, 201)
+		user = get_user_model().objects.get(email=email)
+		email_address = EmailAddress.objects.get(user=user, email=email)
+		self.assertFalse(email_address.verified)
+		self.assertEqual(len(mail.outbox), 1)
+
+		login_response = self.client.post(
+			'/api/v1/auth/login/',
+			{'email': email, 'password': password},
+			format='json',
+		)
+		self.assertNotEqual(login_response.status_code, 200)
+
+		otp = EmailOTP.objects.get(user=user)
+		self.assertIn(otp.code, mail.outbox[0].body)
+		verify_response = self.client.post(
+			'/api/v1/auth/email/verify/',
+			{'email': email, 'code': otp.code},
+			format='json',
+		)
+		self.assertEqual(verify_response.status_code, 200)
+		self.assertTrue(EmailAddress.objects.get(pk=email_address.pk).verified)
+		self.assertFalse(EmailOTP.objects.filter(user=user).exists())
+
+		login_response = self.client.post(
+			'/api/v1/auth/login/',
+			{'email': email, 'password': password},
+			format='json',
+		)
+		self.assertEqual(login_response.status_code, 200)
+
+	def test_resend_obeys_cooldown_and_sends_a_rotated_code_when_eligible(self):
+		user = get_user_model().objects.create_user(
+			username='pending_student',
+			email='pending@example.com',
+			password='TestPassword123!',
+		)
+		EmailAddress.objects.create(
+			user=user,
+			email=user.email,
+			primary=True,
+			verified=False,
+		)
+		otp = EmailOTP.generate_for_user(user)
+
+		response = self.client.post(
+			'/api/v1/auth/email/resend/',
+			{'email': user.email},
+			format='json',
+		)
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(len(mail.outbox), 0)
+
+		otp.sent_at -= timedelta(seconds=61)
+		otp.save(update_fields=['sent_at'])
+		response = self.client.post(
+			'/api/v1/auth/email/resend/',
+			{'email': user.email},
+			format='json',
+		)
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(len(mail.outbox), 1)
+		otp.refresh_from_db()
+		self.assertIn(otp.code, mail.outbox[0].body)

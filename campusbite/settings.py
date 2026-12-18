@@ -12,11 +12,14 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 from pathlib import Path
 from datetime import timedelta
+import logging
 import os
+import sentry_sdk
 import sys
 import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
+from sentry_sdk.integrations.logging import LoggingIntegration
 
 load_dotenv()
 
@@ -39,6 +42,30 @@ ALLOWED_HOSTS = [
     for host in os.getenv("ALLOWED_HOSTS", "").split(",")
     if host.strip()
 ]
+
+
+
+SENTRY_DSN = os.getenv("SENTRY_DSN")
+
+if SENTRY_DSN:
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        traces_sample_rate=0.1,
+        environment=os.getenv("RENDER_GIT_BRANCH","production"),
+        integrations=[LoggingIntegration(level=logging.INFO)],
+    )
+
+
+#Neon settings
+
+# install boto3
+
+NEON_STORAGE_ENDPOINT = os.environ.get("NEON_STORAGE_ENDPOINT")
+NEON_STORAGE_ACCESS_KEY_ID = os.environ.get("NEON_STORAGE_ACCESS_KEY_ID")
+NEON_STORAGE_SECRET_ACCESS_KEY = os.environ.get("NEON_STORAGE_SECRET_ACCESS_KEY")
+NEON_STORAGE_BUCKET = os.environ.get("NEON_STORAGE_BUCKET")
+NEON_STORAGE_REGION = os.environ.get("NEON_STORAGE_REGION")
+
 
 
 # Application definition
@@ -108,14 +135,15 @@ if DATABASE_URL:
     is_migrating = "migrate" in sys.argv or "makemigrations" in sys.argv
     db_url = os.environ.get("DIRECT_URL", DATABASE_URL) if is_migrating else DATABASE_URL
 
-    DATABASES = {
-        "default":dj_database_url.config(
-            default=db_url,
-            conn_max_age=600,
-            conn_health_checks=True,
-            ssl_require=True,
-        )
+    database_options = {
+        "default": db_url,
+        "conn_max_age": 600,
+        "conn_health_checks": True,
     }
+    if db_url.startswith(("postgres://", "postgresql://")):
+        database_options["ssl_require"] = True
+
+    DATABASES = {"default": dj_database_url.config(**database_options)}
 else:
     DATABASES = {
         'default': {
@@ -169,11 +197,19 @@ STORAGES = {
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+EMAIL_BACKEND = os.getenv(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.console.EmailBackend"
+    if DEBUG
+    else "django.core.mail.backends.smtp.EmailBackend",
+)
+EMAIL_HOST = os.getenv("EMAIL_HOST", "")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True").lower() in {"true", "1", "yes", "on"}
+EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "False").lower() in {"true", "1", "yes", "on"}
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "webmaster@localhost")
 
 REST_AUTH = {
     'USE_JWT': True,
@@ -210,6 +246,39 @@ SIMPLE_JWT = {
     'BLACKLIST_AFTER_ROTATION': True,
 }
 
+LOGGING = {
+    "version":1,
+    "disable_existing_loggers":False,
+    "formatters":{
+        "verbose":{
+            "format":"[{levelname}] {asctime} {name} {module}:{lineno} - {message}",
+            "style":"{",
+        },
+    },
+    "handlers":{
+        "console":{
+            "class":"logging.StreamHandler",
+            "formatter":"verbose",
+        },
+    },
+    "root":{
+        "handlers":["console"],
+        "level":"INFO",
+    },
+    "loggers":{
+        "django":{
+            "handlers":["console"],
+            "level":os.getenv("DJANGO_LOG_LEVEL","INFO"),
+            "propagate":False,
+        },
+        "django.request":{
+            "handlers":["console"],
+            "level":"ERROR",
+            "propagate":False,
+        }
+    }
+}
+
 REST_FRAMEWORK = {
     'EXCEPTION_HANDLER': 'api.exceptions.custom_exception_handler',
     'DEFAULT_AUTHENTICATION_CLASSES': [
@@ -221,6 +290,8 @@ REST_FRAMEWORK = {
 
 ACCOUNT_SIGNUP_FIELDS = ['email*', 'username*', 'password1*', 'password2*']
 ACCOUNT_UNIQUE_EMAIL = True
+ACCOUNT_EMAIL_VERIFICATION = "mandatory"
+ACCOUNT_ADAPTER = "api.adapters.OtpAccountAdapter"
 ACCOUNT_LOGIN_METHODS = {'username', 'email'}
 AUTHENTICATION_BACKENDS = [
     'django.contrib.auth.backends.ModelBackend',

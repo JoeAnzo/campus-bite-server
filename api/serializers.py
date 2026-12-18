@@ -2,6 +2,7 @@ from dj_rest_auth.registration.serializers import RegisterSerializer
 from dj_rest_auth.serializers import PasswordResetSerializer
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
+from .models import MarketPrice, UserProfile
 
 User = get_user_model()
 
@@ -29,3 +30,67 @@ class CustomPasswordResetSerializer(PasswordResetSerializer):
         # if not User.objects.filter(email__iexact=value).exists():
         #     raise serializers.ValidationError("No account found with this email address.")
         return super().validate_email(value)
+
+
+class EmailOTPVerifySerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    code = serializers.RegexField(r'^\d{4}$')
+
+    def validate_email(self, value):
+        return value.strip().lower()
+
+
+class EmailOTPResendSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+    def validate_email(self, value):
+        return value.strip().lower()
+
+
+class MarketPlaceSerializer(serializers.ModelSerializer):
+    is_custom = serializers.SerializerMethodField()
+
+    class Meta:
+        model = MarketPrice
+        fields = [
+            'id',
+            'item_name',
+            'price',
+            'unit',
+            'quantity',
+            'image_url',
+            'currency',
+            'is_custom',
+            'updated_at'
+        ]
+
+        read_only_fields = ['id', 'is_custom', 'updated_at']
+
+    def get_is_custom(self,obj):
+        return obj.user is not None
+
+class UserProfileSerializer(serializers.ModelSerializer):
+    username = serializers.CharField(source='user.username', read_only=True)
+    email = serializers.EmailField(source='user.email', read_only=True)
+    has_password = serializers.SerializerMethodField()
+    auth_provider = serializers.SerializerMethodField()
+
+    class Meta:
+        model = UserProfile
+        fields = [
+            'id',
+            'username',
+            'email',
+            'avatar_url',
+            'has_password',
+            'auth_provider'
+        ]
+
+        read_only_fields = ['id', 'username', 'email', 'has_password', 'auth_provider']
+
+    def get_has_password(self, obj):
+        return obj.user.has_usable_password()
+
+    def get_auth_provider(self, obj):
+        social = obj.user.socialaccount_set.first()
+        return social.provider if social else 'email'

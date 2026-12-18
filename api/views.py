@@ -1,12 +1,148 @@
-from django.shortcuts import render
+from django import forms
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.db import transaction
+from django.db.models import Q
+from django.db import connections
+from django.db.utils import OperationalError
+from rest_framework import viewsets,status,generics
+from rest_framework.parsers import MultiPartParser,FormParser,JSONParser
+from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.decorators import api_view,permission_classes
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from allauth.account.adapter import get_adapter
+from allauth.account.models import EmailAddress
+from .email import send_email_otp
+from .models import EmailOTP, MarketPrice, UserProfile
+from .serializers import (
+    EmailOTPResendSerializer,
+    EmailOTPVerifySerializer,
+    MarketPlaceSerializer,
+    UserProfileSerializer,
+)
 from allauth.socialaccount.providers.google.views import GoogleOAuth2Adapter
 from allauth.socialaccount.providers.oauth2.client import OAuth2Client
 from dj_rest_auth.registration.views import SocialLoginView
-import os
-from dotenv import load_dotenv
-from django.core.exceptions import ImproperlyConfigured
+from .storage import upload_avatar_to_neon
 
+import os
+import logging
+import secrets
+from dotenv import load_dotenv
 load_dotenv()
+
+logger = logging.getLogger(__name__)
+
+OTP_MAX_ATTEMPTS = 5
+
+
+class VerifyEmailOTPView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = EmailOTPVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"]
+        code = serializer.validated_data["code"]
+
+        email_address = EmailAddress.objects.filter(
+            email__iexact=email,
+            verified=False,
+        ).select_related("user").first()
+        if not email_address:
+            return Response(
+                {"detail": "The verification code is invalid or expired."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            otp = EmailOTP.objects.select_for_update().filter(
+                user=email_address.user,
+            ).first()
+            if (
+                not otp
+                or otp.is_expired()
+                or otp.attempts >= OTP_MAX_ATTEMPTS
+            ):
+                return Response(
+                    {"detail": "The verification code is invalid or expired."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if not secrets.compare_digest(otp.code, code):
+                otp.attempts += 1
+                otp.save(update_fields=["attempts"])
+                return Response(
+                    {"detail": "The verification code is invalid or expired."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if not get_adapter(request._request).confirm_email(
+                request._request,
+                email_address,
+            ):
+                return Response(
+                    {"detail": "The email address could not be verified."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            otp.delete()
+
+        return Response({"detail": "Email verified successfully."})
+
+
+class ResendEmailOTPView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = EmailOTPResendSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"]
+
+        email_address = EmailAddress.objects.filter(
+            email__iexact=email,
+            verified=False,
+            user__is_active=True,
+        ).select_related("user").first()
+        if email_address:
+            otp = EmailOTP.objects.filter(user=email_address.user).first()
+            if otp is None or otp.can_resend():
+                send_email_otp(email_address.user)
+
+        return Response(
+            {
+                "detail": (
+                    "If the account is awaiting verification, "
+                    "a new code will be sent when eligible."
+                )
+            }
+        )
+
+
+# SENTRY ERROR TRIGGER TESTER
+@api_view(["GET"])
+def trigger(request):
+    division_by_zero = 1 / 0
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def health_check(request):
+    health_status = {
+        "api":"ok",
+        "database":"ok"
+    }
+
+    http_status = status.HTTP_200_OK
+
+    try:
+        db_conn = connections["default"]
+        with db_conn.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except OperationalError as exc:
+        logger.error("Health check failed: database unreached", exc_info=exc)
+        health_status["database"] = "unavailable"
+        http_status = status.HTTP_503_SERVICE_UNAVAILABLE
+    return Response(health_status,status=http_status)
 
 class GoogleLogin(SocialLoginView):
     adapter_class = GoogleOAuth2Adapter
@@ -20,3 +156,97 @@ class GoogleLogin(SocialLoginView):
                 'Set FRONTEND_URL to the deployed frontend origin before using Google sign-in.'
             )
         return f"{frontend_url.rstrip('/')}/api/auth/google/callback"
+
+class MarketPriceViewSet(viewsets.ModelViewSet):
+    serializer_class = MarketPlaceSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        overridden_default_ids = MarketPrice.objects.filter(
+            user=user,
+            parent_item__isnull = False
+        ).values_list('parent_item_id', flat=True)
+
+        return MarketPrice.objects.filter(
+            Q(user=user) | (Q(user__isnull=True) & ~Q(id__in=overridden_default_ids))
+        ).order_by('item_name')
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
+    def update(self,request,*args,**kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+
+        if instance.user is None:
+            existing_override = MarketPrice.objects.filter(
+                user=request.user,
+                parent_item=instance
+            ).first()
+
+            if existing_override:
+                serializer = self.get_serializer(
+                    existing_override, data=request.data, partial=partial
+                )
+                serializer.is_valid(raise_exception=True)
+                serializer.save()
+                return Response(serializer.data,status=status.HTTP_200_OK)
+
+            data = {
+                'item_name':request.data.get('item_name',instance.item_name),
+                'price':request.data.get('price',instance.price),
+                'quantity':request.data.get('quantity',instance.quantity),
+                'unit':request.data.get('unit',instance.unit),
+                'image_url':request.data.get('image_url',instance.image_url),
+                'currency':request.data.get('currency',instance.currency),
+            }
+
+            serializer = self.get_serializer(data=data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save(user=request.user,parent_item=instance)
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        return Response(serializer.data)
+
+    def destroy(self,request,*args,**kwargs):
+        instance = self.get_object()
+        if instance.user is None:
+            return Response(
+                {"details":"You cannot delete a default market item."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        self.perform_destroy(instance)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+class UserProfileView(generics.RetrieveUpdateAPIView):
+    serializer_class = UserProfileSerializer
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser,FormParser,JSONParser]
+
+    def get_object(self):
+        profile, _ = UserProfile.objects.get_or_create(user=self.request.user)
+        return profile
+
+    def patch(self, request, *args,**kwargs):
+        profile = self.get_object()
+        avatar_file = request.FILES.get("avatar")
+
+        if avatar_file:
+            if avatar_file.size > 5 * 1024 * 1024:
+                return Response(
+                    {"avatar": ["Image must be 5 MB or smaller."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                forms.ImageField().clean(avatar_file)
+            except ValidationError as exc:
+                return Response({"avatar": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+
+            profile.avatar_url = upload_avatar_to_neon(avatar_file, request.user.id)
+            profile.save(update_fields=["avatar_url"])
+
+        return super().patch(request, *args, **kwargs)

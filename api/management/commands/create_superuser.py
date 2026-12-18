@@ -16,8 +16,10 @@ class Command(BaseCommand):
             self.stdout.write("Superuser env vars not set; skipping.")
             return
 
-        # Works whether your User model logs in via email or username
-        lookup = {"email": email} if User.USERNAME_FIELD == "email" else {"username": username or email}
+        resolved_username = username or email.split("@")[0]
+        lookup = {User.USERNAME_FIELD: email} if User.USERNAME_FIELD == "email" else {
+            User.USERNAME_FIELD: resolved_username
+        }
 
         if User.objects.filter(**lookup).exists():
             self.stdout.write(f"Superuser ({email}) already exists; skipping.")
@@ -25,7 +27,7 @@ class Command(BaseCommand):
 
         fields = {"email": email, "password": password}
         if "username" in [f.name for f in User._meta.fields]:
-            fields["username"] = username or email.split("@")[0]
+            fields["username"] = resolved_username
 
         User.objects.create_superuser(**fields)
         self.stdout.write(self.style.SUCCESS(f"Superuser ({email}) created successfully."))
