@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django import forms
 from django.utils.html import format_html
-from .models import MarketPrice
+from .models import MarketPrice, UserProfile
 from .storage import upload_image_to_neon
 # Register your models here.
 
@@ -66,3 +66,23 @@ class MarketPriceAdmin(admin.ModelAdmin):
     @admin.display(description='Owner', ordering='user')
     def owner_type(self, obj):
         return obj.user.email if obj.user else "GLOBAL DEFAULT"
+
+
+@admin.register(UserProfile)
+class UserProfileAdmin(admin.ModelAdmin):
+    list_display = ('user', 'user_email', 'avatar_preview')
+    search_fields = ('user__username', 'user__email')
+    readonly_fields = ('avatar_preview',)
+
+    @admin.display(description='Email', ordering='user__email')
+    def user_email(self, obj):
+        return obj.user.email
+
+    @admin.display(description='Avatar')
+    def avatar_preview(self, obj):
+        if obj.avatar_url:
+            return format_html(
+                '<img src="{}" style="width:48px; height:48px; border-radius:50%; object-fit: cover;"/>',
+                obj.avatar_url,
+            )
+        return "No avatar"
