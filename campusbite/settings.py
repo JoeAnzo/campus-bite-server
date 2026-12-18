@@ -23,6 +23,9 @@ from sentry_sdk.integrations.logging import LoggingIntegration
 
 load_dotenv()
 
+DEFAULT_RENDERERS = [
+    'rest_framework.renderers.JSONRenderer',
+]
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -37,6 +40,11 @@ if not SECRET_KEY:
 
 DEBUG = os.getenv("DEBUG", "False").lower() in {"true", "1", "yes", "on"}
 
+if DEBUG:
+    DEFAULT_RENDERERS.append('rest_framework.renderers.BrowsableAPIRenderer')
+REST_FRAMEWORK = {
+    'DEFAULT_RENDERER_CLASSES': DEFAULT_RENDERERS,
+}
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.getenv("ALLOWED_HOSTS", "").split(",")
