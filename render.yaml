@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     buildCommand: bash build.sh
-    startCommand: UV_NO_SYNC=1 uv run gunicorn campusbite.wsgi:application --access-logfile - --error-logfile - --bind 0.0.0.0:$PORT
+    startCommand: UV_NO_SYNC=1 uv run gunicorn campusbite.wsgi:application --access-logfile - --bind 0.0.0.0:$PORT
     envVars:
       - key: PYTHON_VERSION
         value: "3.14.10"
