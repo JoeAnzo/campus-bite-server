@@ -3,6 +3,7 @@ from datetime import timedelta
 from io import StringIO
 from unittest.mock import Mock, patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.management import call_command
@@ -154,6 +155,12 @@ class EmailOTPFlowTests(APITestCase):
 
 		otp = EmailOTP.objects.get(user=user)
 		self.assertIn(otp.code, mail.outbox[0].body)
+		self.assertEqual(len(mail.outbox[0].alternatives), 1)
+		html_body, content_type = mail.outbox[0].alternatives[0]
+		self.assertEqual(content_type, 'text/html')
+		self.assertIn(otp.code, html_body)
+		self.assertIn('Confirm your email address', html_body)
+		self.assertIn(f'{settings.FRONTEND_URL}/campus-bite-logo.jpeg', html_body)
 		verify_response = self.client.post(
 			'/api/v1/auth/email/verify/',
 			{'email': email, 'code': otp.code},
@@ -162,6 +169,16 @@ class EmailOTPFlowTests(APITestCase):
 		self.assertEqual(verify_response.status_code, 200)
 		self.assertTrue(EmailAddress.objects.get(pk=email_address.pk).verified)
 		self.assertFalse(EmailOTP.objects.filter(user=user).exists())
+		self.assertEqual(len(mail.outbox), 2)
+		welcome_email = mail.outbox[1]
+		self.assertIn('Welcome to Campus Bite', welcome_email.subject)
+		self.assertIn('Set your weekly budget', welcome_email.body)
+		self.assertEqual(len(welcome_email.alternatives), 1)
+		welcome_html, content_type = welcome_email.alternatives[0]
+		self.assertEqual(content_type, 'text/html')
+		self.assertIn('Your student meal plan is ready!', welcome_html)
+		self.assertIn('Open Campus Bite', welcome_html)
+		self.assertIn(f'{settings.FRONTEND_URL}/campus-bite-logo.jpeg', welcome_html)
 
 		login_response = self.client.post(
 			'/api/v1/auth/login/',

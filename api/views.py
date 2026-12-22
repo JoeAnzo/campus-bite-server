@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from allauth.account.adapter import get_adapter
 from allauth.account.models import EmailAddress
-from .email import send_email_otp
+from .email import send_email_otp, send_welcome_email
 from .models import EmailOTP, MarketPrice, UserProfile
 from .serializers import (
     EmailOTPResendSerializer,
@@ -87,6 +87,7 @@ class VerifyEmailOTPView(APIView):
                 )
             otp.delete()
 
+        send_welcome_email(email_address.user)
         return Response({"detail": "Email verified successfully."})
 
 

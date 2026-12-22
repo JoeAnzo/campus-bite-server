@@ -35,7 +35,7 @@ class MarketIngredientMap(models.Model):
         on_delete=models.CASCADE,
         related_name="nutrition_map",
     )
-    Ingredient = models.ForeignKey(
+    ingredient = models.ForeignKey(
         Ingredient,
         on_delete=models.PROTECT,
         related_name="market_mappings",
@@ -48,7 +48,7 @@ class MarketIngredientMap(models.Model):
     )
 
     def __str__(self):
-        return f"{self.market_item} -> {self.Ingredient.name}"
+        return f"{self.market_item} -> {self.ingredient.name}"
 
 class Recipe(models.Model):
     RECIPE_TYPES = [
@@ -82,7 +82,7 @@ class RecipeIngredient(models.Model):
         unique_together = ("recipe","ingredient")
 
     def save(self,*args,**kwargs):
-        if self.proportion and not self.quantity_g:
+        if self.quantity_g is None and self.proportion is not None:
             self.quantity_g = self.proportion * self.recipe.standard_serving_g
         super().save(*args,**kwargs)
 
