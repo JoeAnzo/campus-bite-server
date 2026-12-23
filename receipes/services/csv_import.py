@@ -40,14 +40,18 @@ def import_ingredients_csv(file_obj) -> int:
                 "food_group": (row.get("food_group") or "").strip(),
                 "density_g_per_ml": to_decimal(row.get("density_g_per_ml")),
                 "editable_portion_factor": to_decimal(
-                    row.get("editable_portion_factor"), Decimal("1.000")
+                    row.get("editable_portion_factor")
+                    or row.get("edible_portion_factor"),
+                    Decimal("1.000"),
                 ),
                 "water_g": to_decimal(row.get("water_g")),
                 "energy_kcal": to_decimal(row.get("energy_kcal"), Decimal("0")),
                 "protein_g": to_decimal(row.get("protein_g"), Decimal("0")),
                 "lipid_total_g": to_decimal(row.get("lipid_total_g"), Decimal("0")),
                 "carbohydrate_g": to_decimal(row.get("carbohydrate_g"), Decimal("0")),
-                "fibre_g": to_decimal(row.get("fibre_g"), Decimal("0")),
+                "fibre_g": to_decimal(
+                    row.get("fibre_g") or row.get("fiber_g"), Decimal("0")
+                ),
                 "calcium_mg": to_decimal(row.get("calcium_mg")),
                 "iron_mg": to_decimal(row.get("iron_mg")),
                 "zinc_mg": to_decimal(row.get("zinc_mg")),

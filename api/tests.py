@@ -11,6 +11,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from rest_framework.test import APITestCase
 from allauth.account.models import EmailAddress
+from allauth.account.signals import user_signed_up
+from allauth.socialaccount.models import SocialAccount
 from .models import EmailOTP, MarketPrice, UserProfile
 from .storage import upload_image_to_neon
 
@@ -126,6 +128,28 @@ class BackendModelAndProfileTests(APITestCase):
 
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
 class EmailOTPFlowTests(APITestCase):
+	def test_google_signup_sends_welcome_email(self):
+		user = get_user_model().objects.create_user(
+			username='google_student',
+			email='google@example.com',
+			password='TestPassword123!',
+		)
+		SocialAccount.objects.create(
+			user=user,
+			provider='google',
+			uid='google-student-123',
+			extra_data={'picture': 'https://example.com/google-avatar.png'},
+		)
+
+		user_signed_up.send(sender=user.__class__, request=None, user=user)
+
+		self.assertEqual(len(mail.outbox), 1)
+		welcome_email = mail.outbox[0]
+		self.assertIn('Welcome to Campus Bite', welcome_email.subject)
+		self.assertIn('Set your weekly budget', welcome_email.body)
+		profile = UserProfile.objects.get(user=user)
+		self.assertEqual(profile.avatar_url, 'https://example.com/google-avatar.png')
+
 	def test_registration_requires_otp_and_verification_enables_login(self):
 		email = 'otpstudent@example.com'
 		password = 'TestPassword123!'
