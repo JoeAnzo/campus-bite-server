@@ -218,6 +218,8 @@ class EmailOTPFlowTests(APITestCase):
 			format='json',
 		)
 		self.assertEqual(verify_response.status_code, 200)
+		self.assertIn('access-token', verify_response.cookies)
+		self.assertIn('refresh-token', verify_response.cookies)
 		self.assertTrue(EmailAddress.objects.get(pk=email_address.pk).verified)
 		self.assertFalse(EmailOTP.objects.filter(user=user).exists())
 		self.assertEqual(len(mail.outbox), 2)

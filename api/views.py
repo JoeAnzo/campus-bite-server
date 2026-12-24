@@ -23,6 +23,8 @@ from .serializers import (
 from allauth.socialaccount.providers.google.views import GoogleOAuth2Adapter
 from allauth.socialaccount.providers.oauth2.client import OAuth2Client
 from dj_rest_auth.registration.views import SocialLoginView
+from dj_rest_auth.utils import jwt_encode
+from dj_rest_auth.jwt_auth import set_jwt_access_cookie, set_jwt_refresh_cookie
 from .storage import upload_avatar_to_neon
 
 import os
@@ -88,7 +90,12 @@ class VerifyEmailOTPView(APIView):
             otp.delete()
 
         send_welcome_email(email_address.user)
-        return Response({"detail": "Email verified successfully."})
+
+        access_token, refresh_token = jwt_encode(email_address.user)
+        response = Response({"detail": "Email verified successfully."})
+        set_jwt_access_cookie(response, access_token)
+        set_jwt_refresh_cookie(response, refresh_token)
+        return response
 
 
 class ResendEmailOTPView(APIView):
