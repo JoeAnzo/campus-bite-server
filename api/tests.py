@@ -51,6 +51,33 @@ class EmailLoginTests(APITestCase):
 		self.assertEqual(user_response.status_code, 200)
 
 
+@override_settings(
+	EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+	FRONTEND_URL='https://campus-bite.example',
+)
+class PasswordResetFlowTests(APITestCase):
+	def test_reset_email_links_to_frontend_confirmation_page(self):
+		user = get_user_model().objects.create_user(
+			username='reset_student',
+			email='reset@example.com',
+			password='TestPassword123!',
+		)
+
+		response = self.client.post(
+			'/api/v1/auth/password/reset/',
+			{'email': user.email},
+			format='json',
+		)
+
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(len(mail.outbox), 1)
+		self.assertIn(
+			'https://campus-bite.example/reset-password?uid=',
+			mail.outbox[0].body,
+		)
+		self.assertIn('&token=', mail.outbox[0].body)
+
+
 class BackendModelAndProfileTests(APITestCase):
 	def setUp(self):
 		self.user = get_user_model().objects.create_user(

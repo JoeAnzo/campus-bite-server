@@ -39,6 +39,7 @@ if not SECRET_KEY:
     raise ImproperlyConfigured("Set SECRET_KEY in the environment.")
 
 DEBUG = os.getenv("DEBUG", "False").lower() in {"true", "1", "yes", "on"}
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
 
 if DEBUG:
     DEFAULT_RENDERERS.append('rest_framework.renderers.BrowsableAPIRenderer')

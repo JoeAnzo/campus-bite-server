@@ -1,7 +1,10 @@
 from dj_rest_auth.registration.serializers import RegisterSerializer
 from dj_rest_auth.serializers import PasswordResetSerializer
+from allauth.account.utils import user_pk_to_url_str
+from django.conf import settings
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
+from urllib.parse import urlencode
 from .models import MarketPrice, UserProfile
 
 User = get_user_model()
@@ -30,6 +33,16 @@ class CustomPasswordResetSerializer(PasswordResetSerializer):
         # if not User.objects.filter(email__iexact=value).exists():
         #     raise serializers.ValidationError("No account found with this email address.")
         return super().validate_email(value)
+
+    def get_email_options(self):
+        def frontend_reset_url(request, user, temp_key):
+            query = urlencode({
+                'uid': user_pk_to_url_str(user),
+                'token': temp_key,
+            })
+            return f'{settings.FRONTEND_URL}/reset-password?{query}'
+
+        return {'url_generator': frontend_reset_url}
 
 
 class EmailOTPVerifySerializer(serializers.Serializer):
