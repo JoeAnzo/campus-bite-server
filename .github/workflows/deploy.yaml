@@ -36,15 +36,25 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          script_stop: true
           script: |
             export PATH="$HOME/.local/bin:$PATH"
             cd /var/www/campus-bite
 
+            # Load environment variables (e.g., DATABASE_URL) if stored in .env
+            set -a
+            [ -f .env ] && source .env
+            set +a
+
             PREV_COMMIT=$(git rev-parse HEAD)
+            MIGRATED=false
+            BACKUP_FILE="/tmp/campus_bite_pre_deploy.dump"
 
             rollback() {
               echo "Deployment failed! Rolling back to $PREV_COMMIT..."
+              if [ "$MIGRATED" = true ] && [ -f "$BACKUP_FILE" ]; then
+                echo "Restoring database backup..."
+                pg_restore --clean --if-exists --no-owner -d "$DATABASE_URL" "$BACKUP_FILE"
+              fi
               git reset --hard "$PREV_COMMIT"
               uv sync --frozen
               sudo systemctl restart gunicorn
@@ -54,10 +64,15 @@ jobs:
             git fetch origin main || rollback
             git reset --hard origin/main || rollback
             uv sync --frozen || rollback
-            uv run python manage.py migrate --noinput || rollback
             uv run python manage.py collectstatic --noinput || rollback
+
+            pg_dump -Fc "$DATABASE_URL" > "$BACKUP_FILE" || rollback
+            MIGRATED=true
+            uv run python manage.py migrate --noinput || rollback
+
             sudo systemctl restart gunicorn || rollback
 
             sleep 2
             systemctl is-active --quiet gunicorn || rollback
+            rm -f "$BACKUP_FILE"
             echo "Deployment succeeded and Gunicorn is healthy!"
