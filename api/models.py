@@ -94,6 +94,90 @@ class MarketPrice(models.Model):
         return f"{self.item_name} ({self.price} {self.currency}/{self.unit} - [{owner}])"
 
 
+
+
+class Ingredient(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    slug = models.SlugField(max_length=100, unique=True)
+    name = models.CharField(max_length=150)
+    local_name = models.CharField(max_length=150, blank=True)
+
+    # Links to the global default MarketPrice item (user=None)
+    market_item = models.ForeignKey(
+        "api.MarketPrice",  # Change to MarketPrice if in the same models.py
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        limit_choices_to={"user__isnull": True},
+        related_name="ingredients",
+    )
+    gram_equivalent = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=1000.00,
+        help_text="Weight in grams for 1 unit of the linked MarketPrice item (e.g., 1000 for 1 kg, 50 for 1 egg)",
+    )
+
+    # Standard nutrition per 100g
+    calories_per_100g = models.DecimalField(max_digits=7, decimal_places=2, default=0)
+    protein_g = models.DecimalField(max_digits=7, decimal_places=2, default=0)
+    carbs_g = models.DecimalField(max_digits=7, decimal_places=2, default=0)
+    fat_g = models.DecimalField(max_digits=7, decimal_places=2, default=0)
+
+    def __str__(self):
+        return f"{self.name} ({self.local_name})" if self.local_name else self.name
+
+
+class Recipe(models.Model):
+    CATEGORY_CHOICES = [
+        ("breakfast", "Breakfast"),
+        ("lunch", "Lunch"),
+        ("dinner", "Dinner"),
+        ("snack", "Snack"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    slug = models.SlugField(max_length=120, unique=True)
+    title = models.CharField(max_length=200)
+    local_name = models.CharField(max_length=200, blank=True)
+    category = models.CharField(max_length=20, choices=CATEGORY_CHOICES, default="lunch")
+    servings = models.PositiveIntegerField(default=1)
+    prep_time_minutes = models.PositiveIntegerField(default=30)
+    instructions = models.TextField(blank=True)
+
+    def __str__(self):
+        return self.title
+
+
+class RecipeIngredient(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    recipe = models.ForeignKey(
+        Recipe, on_delete=models.CASCADE, related_name="ingredients"
+    )
+    ingredient = models.ForeignKey(
+        Ingredient, on_delete=models.CASCADE, related_name="recipe_usages"
+    )
+    amount_grams = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        help_text="Raw weight in grams used in this recipe (e.g., 250.00)",
+    )
+    display_amount = models.CharField(
+        max_length=100,
+        help_text="Human-readable measure shown in UI (e.g., '4 fingers', '1 cup', '2 tbsp')",
+    )
+
+    class Meta:
+        unique_together = ("recipe", "ingredient")
+
+    def __str__(self):
+        return f"{self.recipe.title} - {self.display_amount} {self.ingredient.name}"
+
+
+
+
+
+
 class UserProfile(models.Model):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,

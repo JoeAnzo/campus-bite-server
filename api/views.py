@@ -6,19 +6,20 @@ from django.db import connections
 from django.db.utils import OperationalError
 from rest_framework import viewsets,status,generics
 from rest_framework.parsers import MultiPartParser,FormParser,JSONParser
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import IsAuthenticated,AllowAny,IsAuthenticatedOrReadOnly
 from rest_framework.decorators import api_view,permission_classes
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from allauth.account.adapter import get_adapter
 from allauth.account.models import EmailAddress
 from .email import send_email_otp, send_welcome_email
-from .models import EmailOTP, MarketPrice, UserProfile
+from .models import EmailOTP, MarketPrice, UserProfile,Recipe
 from .serializers import (
     EmailOTPResendSerializer,
     EmailOTPVerifySerializer,
     MarketPlaceSerializer,
     UserProfileSerializer,
+    RecipeSerializer,
 )
 from allauth.socialaccount.providers.google.views import GoogleOAuth2Adapter
 from allauth.socialaccount.providers.oauth2.client import OAuth2Client
@@ -258,3 +259,21 @@ class UserProfileView(generics.RetrieveUpdateAPIView):
             profile.save(update_fields=["avatar_url"])
 
         return super().patch(request, *args, **kwargs)
+
+
+
+class RecipeViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = Recipe.objects.prefetch_related("ingredients__ingredient__market_item").all()
+    serializer_class = RecipeSerializer
+    permission_classes = [IsAuthenticatedOrReadOnly]
+    lookup_field = "slug"
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        user = self.request.user
+        if user and user.is_authenticated:
+            overrides = MarketPrice.objects.filter(user=user, parent_item__isnull=False)
+            context["user_overrides"] = {o.parent_item_id: o for o in overrides}
+        else:
+            context["user_overrides"] = {}
+        return context

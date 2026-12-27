@@ -341,3 +341,14 @@ JAZZMIN_SETTINGS = {
     "site_icon": "images/favicon.ico",
     "show_ui_builder": True
 }
+
+CELERY_BROKER_URL = os.environ.get(
+    "CELERY_BROKER_URL",
+    "redis://127.0.0.1:6379/0",
+)
+CELERY_TASK_SERIALIZER = "json"
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_TASK_ROUTES = {
+    "api.tasks.send_html_email": {"queue": "emails"},
+}

@@ -1,11 +1,10 @@
 from django.conf import settings
-from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 from allauth.account.adapter import DefaultAccountAdapter
 
 from urllib.parse import quote
 
-from .email import send_email_otp
+from .email import enqueue_html_email, send_email_otp
 from .models import EmailOTP
 
 
@@ -23,22 +22,19 @@ class OtpAccountAdapter(DefaultAccountAdapter):
             f"?uid={quote(uid, safe='')}&token={quote(token, safe='')}"
         )
 
-    def send_password_reset_mail(self, user, email, context):
+    def send_mail(self, template_prefix, email, context):
+        if template_prefix != "account/email/password_reset_key":
+            return super().send_mail(template_prefix, email, context)
+
+        user = context["user"]
         context["frontend_url"] = settings.FRONTEND_URL
         reset_url = context["password_reset_url"]
-        message = EmailMultiAlternatives(
-            subject="Reset your Campus Bite password",
-            body=(
-                f"Hi {user.first_name or user.username},\n\n"
-                "We received a request to reset your Campus Bite password.\n"
-                f"Reset it here: {reset_url}\n\n"
-                "If you did not request this, you can safely ignore this email."
-            ),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            to=[email],
+        subject = "Reset your Campus Bite password"
+        body = (
+            f"Hi {user.first_name or user.username},\n\n"
+            "We received a request to reset your Campus Bite password.\n"
+            f"Reset it here: {reset_url}\n\n"
+            "If you did not request this, you can safely ignore this email."
         )
-        message.attach_alternative(
-            render_to_string("email/password_reset.html", context),
-            "text/html",
-        )
-        message.send(fail_silently=False)
+        html_body = render_to_string("email/password_reset.html", context)
+        enqueue_html_email(subject, body, html_body, email)

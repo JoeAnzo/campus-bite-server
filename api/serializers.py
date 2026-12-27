@@ -6,6 +6,10 @@ from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from urllib.parse import urlencode
 from .models import MarketPrice, UserProfile
+from decimal import Decimal
+from rest_framework import serializers
+from .models import Ingredient, MarketPrice, Recipe, RecipeIngredient
+
 
 User = get_user_model()
 
@@ -107,3 +111,81 @@ class UserProfileSerializer(serializers.ModelSerializer):
     def get_auth_provider(self, obj):
         social = obj.user.socialaccount_set.first()
         return social.provider if social else 'email'
+
+
+class RecipeIngredientSerializer(serializers.ModelSerializer):
+    name = serializers.CharField(source="ingredient.name", read_only=True)
+    local_name = serializers.CharField(source="ingredient.local_name", read_only=True)
+    estimated_cost_ugx = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RecipeIngredient
+        fields = ["id", "name", "local_name", "amount_grams", "display_amount", "estimated_cost_ugx"]
+
+    def get_estimated_cost_ugx(self, obj):
+        market_item = obj.ingredient.market_item
+        if not market_item:
+            return None
+
+        overrides_map = self.context.get("user_overrides", {})
+        effective_item = overrides_map.get(market_item.id, market_item)
+
+        total_grams = Decimal(effective_item.quantity) * obj.ingredient.gram_equivalent
+        if total_grams <= 0:
+            return Decimal("0.00")
+
+        cost = (obj.amount_grams / total_grams) * effective_item.price
+        return round(cost, 2)
+
+
+class RecipeSerializer(serializers.ModelSerializer):
+    ingredients = RecipeIngredientSerializer(many=True, read_only=True)
+    total_cost_ugx = serializers.SerializerMethodField()
+    nutrition_summary = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Recipe
+        fields = [
+            "id",
+            "slug",
+            "title",
+            "local_name",
+            "category",
+            "servings",
+            "prep_time_minutes",
+            "instructions",
+            "total_cost_ugx",
+            "nutrition_summary",
+            "ingredients",
+        ]
+
+    def get_total_cost_ugx(self, obj):
+        overrides_map = self.context.get("user_overrides", {})
+        total = Decimal("0.00")
+
+        for item in obj.ingredients.all():
+            market_item = item.ingredient.market_item
+            if not market_item:
+                continue
+            effective_item = overrides_map.get(market_item.id, market_item)
+            total_grams = Decimal(effective_item.quantity) * item.ingredient.gram_equivalent
+            if total_grams > 0:
+                total += (item.amount_grams / total_grams) * effective_item.price
+
+        return round(total, 2)
+
+    def get_nutrition_summary(self, obj):
+        calories = protein = carbs = fat = Decimal("0.00")
+        for item in obj.ingredients.all():
+            factor = item.amount_grams / Decimal("100")
+            calories += factor * item.ingredient.calories_per_100g
+            protein += factor * item.ingredient.protein_g
+            carbs += factor * item.ingredient.carbs_g
+            fat += factor * item.ingredient.fat_g
+
+        return {
+            "calories": round(calories, 1),
+            "protein_g": round(protein, 1),
+            "carbs_g": round(carbs, 1),
+            "fat_g": round(fat, 1),
+        }

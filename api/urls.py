@@ -6,11 +6,13 @@ from .views import (
     ResendEmailOTPView,
     UserProfileView,
     VerifyEmailOTPView,
+    RecipeViewSet,
     health_check,
 )
 
 router = DefaultRouter()
 router.register(r'market-prices',MarketPriceViewSet,basename="market-price")
+router.register(r"recipes", RecipeViewSet, basename="recipe")
 
 urlpatterns = [
     # ...

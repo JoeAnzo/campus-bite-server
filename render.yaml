@@ -60,3 +60,42 @@ services:
         sync: false
       - key: SENTRY_DSN
         sync: false
+      - key: CELERY_BROKER_URL
+        sync: false
+  - type: worker
+    name: campusbite-email-worker
+    runtime: python
+    plan: starter
+    buildCommand: bash build-worker.sh
+    startCommand: UV_NO_SYNC=1 uv run celery -A campusbite worker --loglevel=INFO --concurrency=2 --queues=emails
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14.10"
+      - key: SECRET_KEY
+        sync: false
+      - key: DEBUG
+        value: "False"
+      - key: ALLOWED_HOSTS
+        value: ".onrender.com,api.campus-bite.site"
+      - key: FRONTEND_URL
+        value: "https://www.campus-bite.site"
+      - key: DATABASE_URL
+        sync: false
+      - key: CELERY_BROKER_URL
+        sync: false
+      - key: EMAIL_HOST
+        value: smtp.resend.com
+      - key: EMAIL_PORT
+        value: "2587"
+      - key: EMAIL_HOST_USER
+        value: resend
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: EMAIL_USE_TLS
+        value: "True"
+      - key: EMAIL_USE_SSL
+        value: "False"
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
+      - key: SENTRY_DSN
+        sync: false

@@ -1,0 +1,57 @@
+name: Deploy Campus Bite API
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Check Django configuration & syntax
+        env:
+          SECRET_KEY: dummy-ci-secret-key-at-least-fifty-characters-long-12345
+          DEBUG: "False"
+        run: |
+          uv run python manage.py check
+          uv run python manage.py makemigrations --check --dry-run
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy via SSH with Auto-Rollback
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            export PATH="$HOME/.local/bin:$PATH"
+            cd /var/www/campus-bite
+
+            PREV_COMMIT=$(git rev-parse HEAD)
+
+            rollback() {
+              echo "Deployment failed! Rolling back to $PREV_COMMIT..."
+              git reset --hard "$PREV_COMMIT"
+              uv sync --frozen
+              sudo systemctl restart gunicorn
+              exit 1
+            }
+
+            git pull origin main || rollback
+            uv sync --frozen || rollback
+            uv run python manage.py migrate --noinput || rollback
+            uv run python manage.py collectstatic --noinput || rollback
+            sudo systemctl restart gunicorn || rollback
+
+            sleep 2
+            systemctl is-active --quiet gunicorn || rollback
+            echo "Deployment succeeded and Gunicorn is healthy!"

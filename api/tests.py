@@ -54,6 +54,8 @@ class EmailLoginTests(APITestCase):
 @override_settings(
 	EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
 	FRONTEND_URL='https://campus-bite.example',
+	CELERY_TASK_ALWAYS_EAGER=True,
+	CELERY_TASK_EAGER_PROPAGATES=True,
 )
 class PasswordResetFlowTests(APITestCase):
 	def test_reset_email_links_to_frontend_confirmation_page(self):
@@ -63,11 +65,12 @@ class PasswordResetFlowTests(APITestCase):
 			password='TestPassword123!',
 		)
 
-		response = self.client.post(
-			'/api/v1/auth/password/reset/',
-			{'email': user.email},
-			format='json',
-		)
+		with self.captureOnCommitCallbacks(execute=True):
+			response = self.client.post(
+				'/api/v1/auth/password/reset/',
+				{'email': user.email},
+				format='json',
+			)
 
 		self.assertEqual(response.status_code, 200)
 		self.assertEqual(len(mail.outbox), 1)
@@ -76,6 +79,13 @@ class PasswordResetFlowTests(APITestCase):
 			mail.outbox[0].body,
 		)
 		self.assertIn('&token=', mail.outbox[0].body)
+		self.assertEqual(len(mail.outbox[0].alternatives), 1)
+		html_body, content_type = mail.outbox[0].alternatives[0]
+		self.assertEqual(content_type, 'text/html')
+		self.assertIn('Reset your password', html_body)
+		self.assertIn('Campus Bite', html_body)
+		self.assertIn('https://campus-bite.example/campus-bite-logo.jpeg', html_body)
+		self.assertIn('href="https://campus-bite.example/reset-password?uid=', html_body)
 
 
 class BackendModelAndProfileTests(APITestCase):
@@ -153,7 +163,11 @@ class BackendModelAndProfileTests(APITestCase):
 		self.assertNotIn('key', upload_arguments)
 
 
-@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+@override_settings(
+	EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+	CELERY_TASK_ALWAYS_EAGER=True,
+	CELERY_TASK_EAGER_PROPAGATES=True,
+)
 class EmailOTPFlowTests(APITestCase):
 	def test_google_signup_sends_welcome_email(self):
 		user = get_user_model().objects.create_user(
@@ -168,7 +182,8 @@ class EmailOTPFlowTests(APITestCase):
 			extra_data={'picture': 'https://example.com/google-avatar.png'},
 		)
 
-		user_signed_up.send(sender=user.__class__, request=None, user=user)
+		with self.captureOnCommitCallbacks(execute=True):
+			user_signed_up.send(sender=user.__class__, request=None, user=user)
 
 		self.assertEqual(len(mail.outbox), 1)
 		welcome_email = mail.outbox[0]
@@ -180,16 +195,17 @@ class EmailOTPFlowTests(APITestCase):
 	def test_registration_requires_otp_and_verification_enables_login(self):
 		email = 'otpstudent@example.com'
 		password = 'TestPassword123!'
-		registration_response = self.client.post(
-			'/api/v1/auth/registration/',
-			{
-				'username': 'otp_student',
-				'email': email,
-				'password1': password,
-				'password2': password,
-			},
-			format='json',
-		)
+		with self.captureOnCommitCallbacks(execute=True):
+			registration_response = self.client.post(
+				'/api/v1/auth/registration/',
+				{
+					'username': 'otp_student',
+					'email': email,
+					'password1': password,
+					'password2': password,
+				},
+				format='json',
+			)
 
 		self.assertEqual(registration_response.status_code, 201)
 		user = get_user_model().objects.get(email=email)
@@ -212,11 +228,12 @@ class EmailOTPFlowTests(APITestCase):
 		self.assertIn(otp.code, html_body)
 		self.assertIn('Confirm your email address', html_body)
 		self.assertIn(f'{settings.FRONTEND_URL}/campus-bite-logo.jpeg', html_body)
-		verify_response = self.client.post(
-			'/api/v1/auth/email/verify/',
-			{'email': email, 'code': otp.code},
-			format='json',
-		)
+		with self.captureOnCommitCallbacks(execute=True):
+			verify_response = self.client.post(
+				'/api/v1/auth/email/verify/',
+				{'email': email, 'code': otp.code},
+				format='json',
+			)
 		self.assertEqual(verify_response.status_code, 200)
 		self.assertIn('access-token', verify_response.cookies)
 		self.assertIn('refresh-token', verify_response.cookies)
@@ -254,21 +271,23 @@ class EmailOTPFlowTests(APITestCase):
 		)
 		otp = EmailOTP.generate_for_user(user)
 
-		response = self.client.post(
-			'/api/v1/auth/email/resend/',
-			{'email': user.email},
-			format='json',
-		)
+		with self.captureOnCommitCallbacks(execute=True):
+			response = self.client.post(
+				'/api/v1/auth/email/resend/',
+				{'email': user.email},
+				format='json',
+			)
 		self.assertEqual(response.status_code, 200)
 		self.assertEqual(len(mail.outbox), 0)
 
 		otp.sent_at -= timedelta(seconds=61)
 		otp.save(update_fields=['sent_at'])
-		response = self.client.post(
-			'/api/v1/auth/email/resend/',
-			{'email': user.email},
-			format='json',
-		)
+		with self.captureOnCommitCallbacks(execute=True):
+			response = self.client.post(
+				'/api/v1/auth/email/resend/',
+				{'email': user.email},
+				format='json',
+			)
 		self.assertEqual(response.status_code, 200)
 		self.assertEqual(len(mail.outbox), 1)
 		otp.refresh_from_db()

@@ -33,7 +33,24 @@ uv run python manage.py migrate
 uv run python manage.py runserver
 ```
 
-The API is available at `http://127.0.0.1:8000/api/v1/`; the health check is at `http://127.0.0.1:8000/api/v1/health/`. Local development uses SQLite by default, and with `DEBUG=True` email messages such as verification codes are printed to the server console. An admin account can be created with `uv run python manage.py createsuperuser`.
+The API is available at `http://127.0.0.1:8000/api/v1/`; the health check is at `http://127.0.0.1:8000/api/v1/health/`. Local development uses SQLite by default. An admin account can be created with `uv run python manage.py createsuperuser`.
+
+## Background Email Jobs
+
+Email delivery is queued through Celery and Redis. For local development, start Redis and the worker in separate terminals from `BACKEND/`:
+
+```sh
+docker run --rm -p 6379:6379 redis:7-alpine
+```
+
+```sh
+CELERY_BROKER_URL=redis://127.0.0.1:6379/0 \
+  uv run celery -A campusbite worker --loglevel=INFO --queues=emails
+```
+
+Start Django as usual. With `DEBUG=True`, the worker uses Django's console email backend, so the rendered emails appear in the worker terminal.
+
+For Render, set the same private Redis URL as `CELERY_BROKER_URL` on both the `campusbite-api` web service and `campusbite-email-worker` background worker. Keep the broker private and use its TLS URL when provided. The worker also needs the Django secret key, database URL, and SMTP settings. Deploying a queued email without a running worker leaves it waiting in Redis.
 
 Run the backend tests with:
 

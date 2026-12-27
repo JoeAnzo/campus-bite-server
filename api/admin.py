@@ -1,3 +1,12 @@
+import csv
+import io
+from decimal import Decimal
+from django import forms
+from django.contrib import admin, messages
+from django.shortcuts import redirect, render
+from django.urls import path
+from api.models import MarketPrice
+from .models import Ingredient, Recipe, RecipeIngredient
 from django.contrib import admin
 from django import forms
 from django.utils.html import format_html
@@ -86,3 +95,132 @@ class UserProfileAdmin(admin.ModelAdmin):
                 obj.avatar_url,
             )
         return "No avatar"
+
+
+
+class CsvImportForm(forms.Form):
+    csv_file = forms.FileField(label="Select CSV File")
+
+
+class CsvImportMixin:
+    change_list_template = "admin/csv_change_list.html"
+
+    def get_urls(self):
+        urls = super().get_urls()
+        custom_urls = [
+            path(
+                "import-csv/",
+                self.admin_site.admin_view(self.import_csv),
+                name=f"{self.model._meta.app_label}_{self.model._meta.model_name}_import_csv",
+            ),
+        ]
+        return custom_urls + urls
+
+    def parse_csv_rows(self, request):
+        csv_file = request.FILES["csv_file"]
+        decoded = csv_file.read().decode("utf-8-sig")
+        return list(csv.DictReader(io.StringIO(decoded)))
+
+
+@admin.register(Ingredient)
+class IngredientAdmin(CsvImportMixin, admin.ModelAdmin):
+    list_display = ("slug", "name", "local_name", "market_item", "gram_equivalent", "calories_per_100g", "protein_g")
+    search_fields = ("slug", "name", "local_name")
+
+    def import_csv(self, request):
+        if request.method == "POST":
+            form = CsvImportForm(request.POST, request.FILES)
+            if form.is_valid():
+                rows = self.parse_csv_rows(request)
+                created_count = 0
+                for row in rows:
+                    market_item = MarketPrice.objects.filter(
+                        item_name__iexact=row.get("market_item_name", "").strip(),
+                        user__isnull=True,
+                    ).first()
+
+                    _, created = Ingredient.objects.update_or_create(
+                        slug=row["slug"].strip(),
+                        defaults={
+                            "name": row["name"].strip(),
+                            "local_name": row.get("local_name", "").strip(),
+                            "market_item": market_item,
+                            "gram_equivalent": Decimal(row.get("gram_equivalent") or 1000),
+                            "calories_per_100g": Decimal(row.get("calories_per_100g") or 0),
+                            "protein_g": Decimal(row.get("protein_g") or 0),
+                            "carbs_g": Decimal(row.get("carbs_g") or 0),
+                            "fat_g": Decimal(row.get("fat_g") or 0),
+                        },
+                    )
+                    if created:
+                        created_count += 1
+                self.message_user(request, f"Imported {len(rows)} ingredients ({created_count} new).", messages.SUCCESS)
+                return redirect("..")
+        return render(request, "admin/csv_form.html", {"form": CsvImportForm(), "title": "Import Ingredients CSV"})
+
+
+class RecipeIngredientInline(admin.TabularInline):
+    model = RecipeIngredient
+    extra = 1
+    autocomplete_fields = ["ingredient"]
+
+
+@admin.register(Recipe)
+class RecipeAdmin(CsvImportMixin, admin.ModelAdmin):
+    list_display = ("slug", "title", "local_name", "category", "servings", "prep_time_minutes")
+    list_filter = ("category",)
+    search_fields = ("slug", "title", "local_name")
+    inlines = [RecipeIngredientInline]
+
+    def import_csv(self, request):
+        if request.method == "POST":
+            form = CsvImportForm(request.POST, request.FILES)
+            if form.is_valid():
+                rows = self.parse_csv_rows(request)
+                created_count = 0
+                for row in rows:
+                    _, created = Recipe.objects.update_or_create(
+                        slug=row["slug"].strip(),
+                        defaults={
+                            "title": row["title"].strip(),
+                            "local_name": row.get("local_name", "").strip(),
+                            "category": row.get("category", "lunch").strip(),
+                            "servings": int(row.get("servings") or 1),
+                            "prep_time_minutes": int(row.get("prep_time_minutes") or 30),
+                            "instructions": row.get("instructions", "").strip(),
+                        },
+                    )
+                    if created:
+                        created_count += 1
+                self.message_user(request, f"Imported {len(rows)} recipes ({created_count} new).", messages.SUCCESS)
+                return redirect("..")
+        return render(request, "admin/csv_form.html", {"form": CsvImportForm(), "title": "Import Recipes CSV"})
+
+
+@admin.register(RecipeIngredient)
+class RecipeIngredientAdmin(CsvImportMixin, admin.ModelAdmin):
+    list_display = ("recipe", "ingredient", "amount_grams", "display_amount")
+    search_fields = ("recipe__title", "ingredient__name")
+
+    def import_csv(self, request):
+        if request.method == "POST":
+            form = CsvImportForm(request.POST, request.FILES)
+            if form.is_valid():
+                rows = self.parse_csv_rows(request)
+                imported = 0
+                for row in rows:
+                    recipe = Recipe.objects.filter(slug=row["recipe_slug"].strip()).first()
+                    ingredient = Ingredient.objects.filter(slug=row["ingredient_slug"].strip()).first()
+                    if recipe and ingredient:
+                        RecipeIngredient.objects.update_or_create(
+                            recipe=recipe,
+                            ingredient=ingredient,
+                            defaults={
+                                "amount_grams": Decimal(row["amount_grams"]),
+                                "display_amount": row.get("display_amount", "").strip(),
+                            },
+                        )
+                        imported += 1
+                self.message_user(request, f"Linked {imported} recipe ingredients.", messages.SUCCESS)
+                return redirect("..")
+        return render(request, "admin/csv_form.html", {"form": CsvImportForm(), "title": "Import Recipe Ingredients CSV"})
