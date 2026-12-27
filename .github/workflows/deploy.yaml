@@ -46,7 +46,7 @@ jobs:
               echo "Deployment failed! Rolling back to $PREV_COMMIT..."
               git reset --hard "$PREV_COMMIT"
               uv sync --frozen
-              sudo systemctl restart gunicorn
+              sudo systemctl restart gunicorn celery
               exit 1
             }
 
@@ -55,8 +55,9 @@ jobs:
             uv sync --frozen || rollback
             uv run python manage.py collectstatic --noinput || rollback
             uv run python manage.py migrate --noinput || rollback
-            sudo systemctl restart gunicorn || rollback
+            sudo systemctl restart gunicorn celery || rollback
 
             sleep 2
             systemctl is-active --quiet gunicorn || rollback
-            echo "Deployment succeeded and Gunicorn is healthy!"
+            systemctl is-active --quiet celery || rollback
+            echo "Deployment succeeded and Gunicorn + Celery are healthy!"
