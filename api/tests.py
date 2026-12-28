@@ -10,7 +10,7 @@ from django.core import mail
 from django.core.management import call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 from allauth.account.models import EmailAddress
 from allauth.account.signals import user_signed_up
 from allauth.socialaccount.models import SocialAccount
@@ -106,19 +106,31 @@ class BackendModelAndProfileTests(APITestCase):
 		self.assertIsNotNone(UserProfile.objects.filter(user=self.user).first())
 
 	def test_csrf_endpoint_returns_token_and_sets_cookie(self):
-		response = self.client.get('/api/v1/csrf/')
+		csrf_client = APIClient(enforce_csrf_checks=True)
+		csrf_client.force_login(self.user)
+
+		response = csrf_client.get('/api/v1/csrf/')
 
 		self.assertEqual(response.status_code, 200)
 		self.assertTrue(response.data['csrfToken'])
 		self.assertIn('csrftoken', response.cookies)
+		csrf_token = response.data['csrfToken']
 
-		response = self.client.patch(
+		response = csrf_client.patch(
 			'/api/v1/profile/',
-			{'avatar_url': 'https://example.com/avatar.png'},
+			{'full_name': 'Campus Bite'},
 			format='json',
 		)
+		self.assertEqual(response.status_code, 403)
+
+		response = csrf_client.patch(
+			'/api/v1/profile/',
+			{'full_name': 'Campus Bite'},
+			format='json',
+			HTTP_X_CSRFTOKEN=csrf_token,
+		)
 		self.assertEqual(response.status_code, 200)
-		self.assertEqual(response.data['avatar_url'], 'https://example.com/avatar.png')
+		self.assertEqual(response.data['full_name'], 'Campus Bite')
 
 	def test_profile_endpoint_updates_full_name(self):
 		response = self.client.patch(
