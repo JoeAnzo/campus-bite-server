@@ -40,6 +40,10 @@ if not SECRET_KEY:
 
 DEBUG = os.getenv("DEBUG", "False").lower() in {"true", "1", "yes", "on"}
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+COOKIE_DOMAIN = os.getenv(
+    "COOKIE_DOMAIN",
+    "" if DEBUG else ".campus-bite.site",
+) or None
 
 if DEBUG:
     DEFAULT_RENDERERS.append('rest_framework.renderers.BrowsableAPIRenderer')
@@ -235,7 +239,7 @@ REST_AUTH = {
     'JWT_AUTH_SECURE': os.getenv("JWT_AUTH_SECURE", "False" if DEBUG else "True").lower()
     in {"true", "1", "yes", "on"},
     'JWT_AUTH_SAMESITE': 'Lax',
-    'JWT_AUTH_COOKIE_DOMAIN': '.campus-bite.site',
+    'JWT_AUTH_COOKIE_DOMAIN': COOKIE_DOMAIN,
     'REGISTER_SERIALIZER': 'api.serializers.CustomRegisterSerializer',
     'PASSWORD_RESET_SERIALIZER': 'api.serializers.CustomPasswordResetSerializer',
 }
@@ -320,8 +324,8 @@ CORS_ALLOWED_ORIGINS = ["https://www.campus-bite.site"] + [
     for origin in os.environ.get("CORS_ALLOWED_ORIGINS","").split(",")
     if origin.strip()
 ]
-CSRF_COOKIE_DOMAIN = '.campus-bite.site'
-SESSION_COOKIE_DOMAIN = '.campus-bite.site'
+CSRF_COOKIE_DOMAIN = COOKIE_DOMAIN
+SESSION_COOKIE_DOMAIN = COOKIE_DOMAIN
 
 if DEBUG:
     CORS_ALLOWED_ORIGINS += [

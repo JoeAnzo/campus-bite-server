@@ -4,6 +4,8 @@ from django.db import transaction
 from django.db.models import Q
 from django.db import connections
 from django.db.utils import OperationalError
+from django.middleware.csrf import get_token
+from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import viewsets,status,generics
 from rest_framework.parsers import MultiPartParser,FormParser,JSONParser
 from rest_framework.permissions import IsAuthenticated,AllowAny,IsAuthenticatedOrReadOnly
@@ -152,6 +154,13 @@ def health_check(request):
         health_status["database"] = "unavailable"
         http_status = status.HTTP_503_SERVICE_UNAVAILABLE
     return Response(health_status,status=http_status)
+
+
+@ensure_csrf_cookie
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def csrf_token(request):
+    return Response({"csrfToken": get_token(request)})
 
 class GoogleLogin(SocialLoginView):
     adapter_class = GoogleOAuth2Adapter

@@ -105,6 +105,13 @@ class BackendModelAndProfileTests(APITestCase):
 		self.assertEqual(response.data['email'], self.user.email)
 		self.assertIsNotNone(UserProfile.objects.filter(user=self.user).first())
 
+	def test_csrf_endpoint_returns_token_and_sets_cookie(self):
+		response = self.client.get('/api/v1/csrf/')
+
+		self.assertEqual(response.status_code, 200)
+		self.assertTrue(response.data['csrfToken'])
+		self.assertIn('csrftoken', response.cookies)
+
 		response = self.client.patch(
 			'/api/v1/profile/',
 			{'avatar_url': 'https://example.com/avatar.png'},

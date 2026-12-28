@@ -7,6 +7,7 @@ from .views import (
     UserProfileView,
     VerifyEmailOTPView,
     RecipeViewSet,
+    csrf_token,
     health_check,
 )
 
@@ -22,6 +23,7 @@ urlpatterns = [
     path('auth/email/resend/', ResendEmailOTPView.as_view(), name='email-otp-resend'),
     path('auth/google/', GoogleLogin.as_view(), name='google_login'),
     path('health/',health_check,name="health-check"),
+    path('csrf/', csrf_token, name='csrf-token'),
     path('profile/', UserProfileView.as_view(), name='user-profile'),
     path('',include(router.urls)),
 ]
