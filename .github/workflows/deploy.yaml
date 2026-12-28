@@ -36,6 +36,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH }}
+          request_pty: true
           script: |
             export PATH="$HOME/.local/bin:$PATH"
             cd /var/www/campus-bite
