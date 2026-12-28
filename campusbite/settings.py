@@ -314,7 +314,7 @@ AUTHENTICATION_BACKENDS = [
     'allauth.account.auth_backends.AuthenticationBackend',
 ]
 
-CORS_ALLOWED_ORIGINS = [
+CORS_ALLOWED_ORIGINS = ["https://www.campus-bite.site"] + [
     origin.strip()
     for origin in os.environ.get("CORS_ALLOWED_ORIGINS","").split(",")
     if origin.strip()
@@ -328,7 +328,7 @@ if DEBUG:
         "http://localhost:8081",
     ]
 
-CORS_ALLOWED_CREDENTIALS = True
+CORS_ALLOW_CREDENTIALS = True
 CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
 
 JAZZMIN_SETTINGS = {
