@@ -49,6 +49,13 @@ class MarketUnit(models.TextChoices):
 
 
 class MarketPrice(models.Model):
+    CATEGORY_CHOICES = [
+        ("grains", "Grains"),
+        ("proteins", "Proteins"),
+        ("veggies", "Veggies"),
+        ("other", "Other"),
+    ]
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
     user = models.ForeignKey(
@@ -68,6 +75,7 @@ class MarketPrice(models.Model):
     )
 
     item_name = models.CharField(max_length=150)
+    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default="other")
     price = models.DecimalField(max_digits=12, decimal_places=2)
     quantity = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
     unit = models.CharField(
@@ -185,6 +193,10 @@ class UserProfile(models.Model):
         related_name="campusbite_profile",
     )
     avatar_url = models.URLField(max_length=500, null=True, blank=True)
+
+    @property
+    def full_name(self):
+        return self.user.get_full_name().strip()
 
     def __str__(self):
         return f"Profile for {self.user}"

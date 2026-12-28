@@ -177,9 +177,16 @@ class MarketPriceViewSet(viewsets.ModelViewSet):
             parent_item__isnull = False
         ).values_list('parent_item_id', flat=True)
 
-        return MarketPrice.objects.filter(
+        queryset = MarketPrice.objects.filter(
             Q(user=user) | (Q(user__isnull=True) & ~Q(id__in=overridden_default_ids))
-        ).order_by('item_name')
+        )
+        search = self.request.query_params.get('search', '').strip()
+        category = self.request.query_params.get('category', '').strip().lower()
+        if search:
+            queryset = queryset.filter(item_name__icontains=search)
+        if category and category != 'all':
+            queryset = queryset.filter(category=category)
+        return queryset.order_by('item_name')
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
@@ -189,32 +196,26 @@ class MarketPriceViewSet(viewsets.ModelViewSet):
         instance = self.get_object()
 
         if instance.user is None:
-            existing_override = MarketPrice.objects.filter(
-                user=request.user,
-                parent_item=instance
-            ).first()
-
-            if existing_override:
+            with transaction.atomic():
+                override, _ = MarketPrice.objects.get_or_create(
+                    user=request.user,
+                    parent_item=instance,
+                    defaults={
+                        'item_name': instance.item_name,
+                        'category': instance.category,
+                        'price': instance.price,
+                        'quantity': instance.quantity,
+                        'unit': instance.unit,
+                        'image_url': instance.image_url,
+                        'currency': instance.currency,
+                    },
+                )
                 serializer = self.get_serializer(
-                    existing_override, data=request.data, partial=partial
+                    override, data=request.data, partial=partial
                 )
                 serializer.is_valid(raise_exception=True)
                 serializer.save()
-                return Response(serializer.data,status=status.HTTP_200_OK)
-
-            data = {
-                'item_name':request.data.get('item_name',instance.item_name),
-                'price':request.data.get('price',instance.price),
-                'quantity':request.data.get('quantity',instance.quantity),
-                'unit':request.data.get('unit',instance.unit),
-                'image_url':request.data.get('image_url',instance.image_url),
-                'currency':request.data.get('currency',instance.currency),
-            }
-
-            serializer = self.get_serializer(data=data)
-            serializer.is_valid(raise_exception=True)
-            serializer.save(user=request.user,parent_item=instance)
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
+            return Response(serializer.data, status=status.HTTP_200_OK)
 
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
@@ -248,6 +249,11 @@ class UserProfileView(generics.RetrieveUpdateAPIView):
             if avatar_file.size > 5 * 1024 * 1024:
                 return Response(
                     {"avatar": ["Image must be 5 MB or smaller."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if avatar_file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+                return Response(
+                    {"avatar": ["Choose a JPG, PNG, or WebP image."]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             try:

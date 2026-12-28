@@ -72,6 +72,7 @@ class MarketPlaceSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'item_name',
+            'category',
             'price',
             'unit',
             'quantity',
@@ -89,6 +90,7 @@ class MarketPlaceSerializer(serializers.ModelSerializer):
 class UserProfileSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source='user.username', read_only=True)
     email = serializers.EmailField(source='user.email', read_only=True)
+    full_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
     has_password = serializers.SerializerMethodField()
     auth_provider = serializers.SerializerMethodField()
 
@@ -97,6 +99,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'username',
+            'full_name',
             'email',
             'avatar_url',
             'has_password',
@@ -104,6 +107,15 @@ class UserProfileSerializer(serializers.ModelSerializer):
         ]
 
         read_only_fields = ['id', 'username', 'email', 'has_password', 'auth_provider']
+
+    def update(self, instance, validated_data):
+        full_name = validated_data.pop('full_name', None)
+        if full_name is not None:
+            name_parts = full_name.strip().split(maxsplit=1)
+            instance.user.first_name = name_parts[0] if name_parts else ''
+            instance.user.last_name = name_parts[1] if len(name_parts) > 1 else ''
+            instance.user.save(update_fields=['first_name', 'last_name'])
+        return super().update(instance, validated_data)
 
     def get_has_password(self, obj):
         return obj.user.has_usable_password()

@@ -31,6 +31,7 @@ class MarketPriceAdmin(admin.ModelAdmin):
 
     list_display = (
         'item_name',
+        'category',
         'price',
         'currency',
         'quantity',
@@ -39,13 +40,13 @@ class MarketPriceAdmin(admin.ModelAdmin):
         'updated_at',
     )
 
-    list_filter = ('currency','unit',('user',admin.EmptyFieldListFilter))
+    list_filter = ('category','currency','unit',('user',admin.EmptyFieldListFilter))
     search_fields=('item_name','user__email','user__username')
     readonly_fields = ('id','image_preview','updated_at')
 
     fieldsets = (
         ('Item Details',{
-            'fields':('item_name','price','currency','quantity','unit','image_preview','image_file','image_url')
+            'fields':('item_name','category','price','currency','quantity','unit','image_preview','image_file','image_url')
         }),
         ('Ownership & Copy-on-write',{
             'fields':('user','parent_item'),

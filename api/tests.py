@@ -1,6 +1,7 @@
 import os
 from datetime import timedelta
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.conf import settings
@@ -13,6 +14,7 @@ from rest_framework.test import APITestCase
 from allauth.account.models import EmailAddress
 from allauth.account.signals import user_signed_up
 from allauth.socialaccount.models import SocialAccount
+from allauth.socialaccount.signals import social_account_updated
 from .models import EmailOTP, MarketPrice, UserProfile
 from .storage import upload_image_to_neon
 
@@ -111,6 +113,18 @@ class BackendModelAndProfileTests(APITestCase):
 		self.assertEqual(response.status_code, 200)
 		self.assertEqual(response.data['avatar_url'], 'https://example.com/avatar.png')
 
+	def test_profile_endpoint_updates_full_name(self):
+		response = self.client.patch(
+			'/api/v1/profile/',
+			{'full_name': 'Campus Bite'},
+			format='json',
+		)
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response.data['full_name'], 'Campus Bite')
+		self.user.refresh_from_db()
+		self.assertEqual(self.user.first_name, 'Campus')
+		self.assertEqual(self.user.last_name, 'Bite')
+
 	def test_email_otp_generation_matches_four_digit_field(self):
 		otp = EmailOTP.generate_for_user(self.user)
 		self.assertEqual(len(otp.code), 4)
@@ -124,6 +138,36 @@ class BackendModelAndProfileTests(APITestCase):
 			unit='kg',
 		)
 		self.assertIn('Beans', str(item))
+
+	def test_market_price_search_and_category_filters(self):
+		MarketPrice.objects.create(item_name='Beans', category='proteins', price='2500.00', unit='kg')
+		MarketPrice.objects.create(item_name='Rice', category='grains', price='3000.00', unit='kg')
+
+		response = self.client.get('/api/v1/market-prices/?search=bean&category=proteins')
+
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual([item['item_name'] for item in response.data], ['Beans'])
+
+	def test_patch_of_global_market_price_creates_user_override(self):
+		default = MarketPrice.objects.create(
+			item_name='Beans',
+			category='proteins',
+			price='2500.00',
+			unit='kg',
+		)
+
+		response = self.client.patch(
+			f'/api/v1/market-prices/{default.id}/',
+			{'price': '2800.00'},
+			format='json',
+		)
+
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response.data['price'], '2800.00')
+		override = MarketPrice.objects.get(user=self.user, parent_item=default)
+		self.assertEqual(override.price, 2800)
+		default.refresh_from_db()
+		self.assertEqual(default.price, 2500)
 
 	def test_superuser_command_uses_the_same_fallback_username_for_lookup_and_create(self):
 		with patch.dict(os.environ, {
@@ -191,6 +235,37 @@ class EmailOTPFlowTests(APITestCase):
 		self.assertIn('Set your weekly budget', welcome_email.body)
 		profile = UserProfile.objects.get(user=user)
 		self.assertEqual(profile.avatar_url, 'https://example.com/google-avatar.png')
+
+	def test_google_social_account_update_sets_avatar_only_when_empty(self):
+		user = get_user_model().objects.create_user(
+			username='google_update_student',
+			email='google-update@example.com',
+			password='TestPassword123!',
+		)
+		account = SimpleNamespace(
+			provider='google',
+			extra_data={'picture': 'https://example.com/google-avatar.png'},
+		)
+		login = SimpleNamespace(user=user, account=account)
+
+		social_account_updated.send(
+			sender=SocialAccount,
+			request=None,
+			sociallogin=login,
+		)
+		profile = UserProfile.objects.get(user=user)
+		self.assertEqual(profile.avatar_url, 'https://example.com/google-avatar.png')
+
+		profile.avatar_url = 'https://example.com/custom-avatar.png'
+		profile.save(update_fields=['avatar_url'])
+		account.extra_data['picture'] = 'https://example.com/changed-google-avatar.png'
+		social_account_updated.send(
+			sender=SocialAccount,
+			request=None,
+			sociallogin=login,
+		)
+		profile.refresh_from_db()
+		self.assertEqual(profile.avatar_url, 'https://example.com/custom-avatar.png')
 
 	def test_registration_requires_otp_and_verification_enables_login(self):
 		email = 'otpstudent@example.com'
