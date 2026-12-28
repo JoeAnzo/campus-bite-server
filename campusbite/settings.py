@@ -235,6 +235,7 @@ REST_AUTH = {
     'JWT_AUTH_SECURE': os.getenv("JWT_AUTH_SECURE", "False" if DEBUG else "True").lower()
     in {"true", "1", "yes", "on"},
     'JWT_AUTH_SAMESITE': 'Lax',
+    'JWT_AUTH_COOKIE_DOMAIN': '.campus-bite.site',
     'REGISTER_SERIALIZER': 'api.serializers.CustomRegisterSerializer',
     'PASSWORD_RESET_SERIALIZER': 'api.serializers.CustomPasswordResetSerializer',
 }
@@ -319,6 +320,8 @@ CORS_ALLOWED_ORIGINS = ["https://www.campus-bite.site"] + [
     for origin in os.environ.get("CORS_ALLOWED_ORIGINS","").split(",")
     if origin.strip()
 ]
+CSRF_COOKIE_DOMAIN = '.campus-bite.site'
+SESSION_COOKIE_DOMAIN = '.campus-bite.site'
 
 if DEBUG:
     CORS_ALLOWED_ORIGINS += [
