@@ -1,4 +1,5 @@
 import os
+import uuid
 from datetime import timedelta
 from io import StringIO
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ from allauth.account.models import EmailAddress
 from allauth.account.signals import user_signed_up
 from allauth.socialaccount.models import SocialAccount
 from allauth.socialaccount.signals import social_account_updated
-from .models import EmailOTP, MarketPrice, UserProfile
+from .models import EmailOTP, MarketPrice, ShoppingListItem, UserProfile
 from .storage import upload_image_to_neon
 
 
@@ -100,9 +101,17 @@ class BackendModelAndProfileTests(APITestCase):
 		self.client.force_authenticate(self.user)
 
 	def test_profile_endpoint_creates_profile_and_supports_patch(self):
+		profile = UserProfile.objects.get(user=self.user)
+		self.assertEqual(profile.diet_goal, 'remain_fit')
+		self.assertEqual(profile.budget_period, 'weekly')
+		self.assertEqual(profile.budget_price, 35000)
+		self.assertEqual(profile.allergies, [])
+		self.assertEqual(profile.favorite_foods, [])
+
 		response = self.client.get('/api/v1/profile/')
 		self.assertEqual(response.status_code, 200)
 		self.assertEqual(response.data['email'], self.user.email)
+		self.assertIsNotNone(response.data['user_id'])
 		self.assertIsNotNone(UserProfile.objects.filter(user=self.user).first())
 
 	def test_csrf_endpoint_returns_token_and_sets_cookie(self):
@@ -143,6 +152,92 @@ class BackendModelAndProfileTests(APITestCase):
 		self.user.refresh_from_db()
 		self.assertEqual(self.user.first_name, 'Campus')
 		self.assertEqual(self.user.last_name, 'Bite')
+
+	def test_profile_preferences_defaults_and_tag_normalization(self):
+		response = self.client.get('/api/v1/profile/')
+		self.assertEqual(response.data['diet_goal'], 'remain_fit')
+		self.assertEqual(response.data['budget_period'], 'weekly')
+		self.assertEqual(response.data['budget_price'], 35000)
+		self.assertEqual(response.data['daily_budget'], 5000)
+
+		response = self.client.patch(
+			'/api/v1/profile/',
+			{
+				'budget_period': 'monthly',
+				'budget_price': 30000,
+				'allergies': ['Peanuts', ' peanuts ', 'Lactose'],
+				'favorite_foods': ['Eggs', 'Beans'],
+			},
+			format='json',
+		)
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response.data['daily_budget'], 1000)
+		self.assertEqual(response.data['allergies'], ['Peanuts', 'Lactose'])
+
+		invalid_response = self.client.patch(
+			'/api/v1/profile/',
+			{'allergies': ['']},
+			format='json',
+		)
+		self.assertEqual(invalid_response.status_code, 400)
+
+	def test_shopping_list_create_sync_and_delete_are_user_scoped(self):
+		client_id = uuid.uuid4()
+		response = self.client.post(
+			'/api/v1/shopping-list/',
+			{
+				'client_id': str(client_id),
+				'item_name': 'Beans',
+				'quantity': 2,
+				'unit': 'kg',
+				'estimated_price': 5000,
+			},
+			format='json',
+		)
+		self.assertEqual(response.status_code, 201)
+		self.assertEqual(response.data['quantity'], 2)
+		self.assertEqual(ShoppingListItem.objects.get(client_id=client_id).user, self.user)
+
+		response = self.client.post(
+			'/api/v1/shopping-list/sync/',
+			{
+				'items': [{
+					'client_id': str(client_id),
+					'item_name': 'Beans',
+					'quantity': 2,
+					'unit': 'kg',
+					'estimated_price': 5000,
+					'is_bought': True,
+				}],
+			},
+			format='json',
+		)
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(len(response.data), 1)
+		self.assertTrue(response.data[0]['is_bought'])
+		self.assertEqual(ShoppingListItem.objects.filter(user=self.user, client_id=client_id).count(), 1)
+
+		other_user = get_user_model().objects.create_user(
+			username='another_student',
+			email='another@example.com',
+			password='TestPassword123!',
+		)
+		other_item = ShoppingListItem.objects.create(
+			client_id=client_id,
+			user=other_user,
+			item_name='Other beans',
+			unit='kg',
+		)
+		self.assertEqual(self.client.get(f'/api/v1/shopping-list/{other_item.id}/').status_code, 404)
+
+		response = self.client.post(
+			'/api/v1/shopping-list/sync/',
+			{'items': [{'client_id': str(client_id), 'is_deleted': True}]},
+			format='json',
+		)
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response.data, [])
+		self.assertTrue(ShoppingListItem.objects.filter(pk=other_item.pk).exists())
 
 	def test_email_otp_generation_matches_four_digit_field(self):
 		otp = EmailOTP.generate_for_user(self.user)

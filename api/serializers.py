@@ -5,7 +5,7 @@ from django.conf import settings
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from urllib.parse import urlencode
-from .models import MarketPrice, UserProfile
+from .models import MarketPrice, MarketUnit, ShoppingListItem, UserProfile
 from decimal import Decimal
 from rest_framework import serializers
 from .models import Ingredient, MarketPrice, Recipe, RecipeIngredient
@@ -93,20 +93,58 @@ class UserProfileSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
     has_password = serializers.SerializerMethodField()
     auth_provider = serializers.SerializerMethodField()
+    daily_budget = serializers.SerializerMethodField()
+    user_id = serializers.IntegerField(source='user.id', read_only=True)
 
     class Meta:
         model = UserProfile
         fields = [
             'id',
+            'user_id',
             'username',
             'full_name',
             'email',
             'avatar_url',
+            'diet_goal',
+            'budget_period',
+            'budget_price',
+            'daily_budget',
+            'currency',
+            'allergies',
+            'favorite_foods',
             'has_password',
             'auth_provider'
         ]
 
-        read_only_fields = ['id', 'username', 'email', 'has_password', 'auth_provider']
+        read_only_fields = ['id', 'user_id', 'username', 'email', 'daily_budget', 'has_password', 'auth_provider']
+
+    def validate_allergies(self, value):
+        return self._validate_tags(value)
+
+    def validate_favorite_foods(self, value):
+        return self._validate_tags(value)
+
+    @staticmethod
+    def _validate_tags(value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError('Expected a list of strings.')
+        normalized = []
+        seen = set()
+        for item in value:
+            if not isinstance(item, str) or not item.strip():
+                raise serializers.ValidationError('Tags must be non-empty strings.')
+            tag = item.strip()
+            if tag.casefold() not in seen:
+                seen.add(tag.casefold())
+                normalized.append(tag)
+        return normalized
+
+    def get_daily_budget(self, obj):
+        if obj.budget_period == 'weekly':
+            return obj.budget_price // 7
+        if obj.budget_period == 'monthly':
+            return obj.budget_price // 30
+        return obj.budget_price
 
     def update(self, instance, validated_data):
         full_name = validated_data.pop('full_name', None)
@@ -123,6 +161,39 @@ class UserProfileSerializer(serializers.ModelSerializer):
     def get_auth_provider(self, obj):
         social = obj.user.socialaccount_set.first()
         return social.provider if social else 'email'
+
+
+class ShoppingListItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ShoppingListItem
+        fields = [
+            'id', 'client_id', 'item_name', 'quantity', 'unit', 'estimated_price',
+            'currency', 'is_bought', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+
+class ShoppingListSyncItemSerializer(serializers.Serializer):
+    client_id = serializers.UUIDField()
+    item_name = serializers.CharField(max_length=150, required=False)
+    quantity = serializers.IntegerField(min_value=1, required=False)
+    unit = serializers.ChoiceField(choices=MarketUnit.choices, required=False)
+    estimated_price = serializers.IntegerField(min_value=0, required=False)
+    currency = serializers.CharField(max_length=10, required=False, default='UGX')
+    is_bought = serializers.BooleanField(required=False, default=False)
+    is_deleted = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        if not attrs.get('is_deleted'):
+            required_fields = ('item_name', 'quantity', 'unit')
+            missing = [field for field in required_fields if field not in attrs]
+            if missing:
+                raise serializers.ValidationError({field: 'This field is required.' for field in missing})
+        return attrs
+
+
+class ShoppingListSyncSerializer(serializers.Serializer):
+    items = ShoppingListSyncItemSerializer(many=True)
 
 
 class RecipeIngredientSerializer(serializers.ModelSerializer):

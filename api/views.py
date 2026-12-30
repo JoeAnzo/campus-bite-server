@@ -9,19 +9,21 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import viewsets,status,generics
 from rest_framework.parsers import MultiPartParser,FormParser,JSONParser
 from rest_framework.permissions import IsAuthenticated,AllowAny,IsAuthenticatedOrReadOnly
-from rest_framework.decorators import api_view,permission_classes
+from rest_framework.decorators import action,api_view,permission_classes
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from allauth.account.adapter import get_adapter
 from allauth.account.models import EmailAddress
 from .email import send_email_otp, send_welcome_email
-from .models import EmailOTP, MarketPrice, UserProfile,Recipe
+from .models import EmailOTP, MarketPrice, ShoppingListItem, UserProfile,Recipe
 from .serializers import (
     EmailOTPResendSerializer,
     EmailOTPVerifySerializer,
     MarketPlaceSerializer,
     UserProfileSerializer,
     RecipeSerializer,
+    ShoppingListItemSerializer,
+    ShoppingListSyncSerializer,
 )
 from allauth.socialaccount.providers.google.views import GoogleOAuth2Adapter
 from allauth.socialaccount.providers.oauth2.client import OAuth2Client
@@ -274,6 +276,42 @@ class UserProfileView(generics.RetrieveUpdateAPIView):
             profile.save(update_fields=["avatar_url"])
 
         return super().patch(request, *args, **kwargs)
+
+
+class ShoppingListViewSet(viewsets.ModelViewSet):
+    serializer_class = ShoppingListItemSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return ShoppingListItem.objects.filter(user=self.request.user).order_by('is_bought', '-created_at')
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
+    @action(detail=False, methods=['post'], url_path='sync')
+    def sync(self, request):
+        payload = ShoppingListSyncSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        for item in payload.validated_data['items']:
+            client_id = item['client_id']
+            if item.get('is_deleted'):
+                ShoppingListItem.objects.filter(user=request.user, client_id=client_id).delete()
+                continue
+
+            defaults = {
+                key: value
+                for key, value in item.items()
+                if key not in {'client_id', 'is_deleted'}
+            }
+            ShoppingListItem.objects.update_or_create(
+                user=request.user,
+                client_id=client_id,
+                defaults=defaults,
+            )
+
+        serializer = self.get_serializer(self.get_queryset(), many=True)
+        return Response(serializer.data)
 
 
 

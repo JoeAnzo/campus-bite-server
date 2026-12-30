@@ -7,6 +7,7 @@ from .views import (
     UserProfileView,
     VerifyEmailOTPView,
     RecipeViewSet,
+    ShoppingListViewSet,
     csrf_token,
     health_check,
 )
@@ -14,6 +15,7 @@ from .views import (
 router = DefaultRouter()
 router.register(r'market-prices',MarketPriceViewSet,basename="market-price")
 router.register(r"recipes", RecipeViewSet, basename="recipe")
+router.register(r"shopping-list", ShoppingListViewSet, basename="shopping-list")
 
 urlpatterns = [
     # ...

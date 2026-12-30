@@ -187,12 +187,29 @@ class RecipeIngredient(models.Model):
 
 
 class UserProfile(models.Model):
+    DIET_GOAL_CHOICES = [
+        ("remain_fit", "Remain Fit"),
+        ("gain_weight", "Gain Weight"),
+    ]
+    BUDGET_PERIOD_CHOICES = [
+        ("daily", "Daily"),
+        ("weekly", "Weekly"),
+        ("monthly", "Monthly"),
+    ]
+
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="campusbite_profile",
     )
     avatar_url = models.URLField(max_length=500, null=True, blank=True)
+    diet_goal = models.CharField(max_length=20, choices=DIET_GOAL_CHOICES, default="remain_fit")
+    budget_period = models.CharField(max_length=15, choices=BUDGET_PERIOD_CHOICES, default="weekly")
+    budget_price = models.PositiveIntegerField(default=35000)
+    currency = models.CharField(max_length=10, default="UGX")
+    allergies = models.JSONField(default=list, blank=True)
+    favorite_foods = models.JSONField(default=list, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     @property
     def full_name(self):
@@ -200,6 +217,32 @@ class UserProfile(models.Model):
 
     def __str__(self):
         return f"Profile for {self.user}"
+
+
+class ShoppingListItem(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    client_id = models.UUIDField(db_index=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="shopping_items",
+    )
+    item_name = models.CharField(max_length=150)
+    quantity = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
+    unit = models.CharField(max_length=50, choices=MarketUnit.choices)
+    estimated_price = models.PositiveIntegerField(default=0, blank=True)
+    currency = models.CharField(max_length=10, default="UGX")
+    is_bought = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "client_id"],
+                name="unique_user_client_item",
+            ),
+        ]
 
 
 class EmailOTP(models.Model):
