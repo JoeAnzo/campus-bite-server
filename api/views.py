@@ -1,3 +1,5 @@
+import uuid
+
 from django import forms
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import transaction
@@ -15,7 +17,7 @@ from rest_framework.views import APIView
 from allauth.account.adapter import get_adapter
 from allauth.account.models import EmailAddress
 from .email import send_email_otp, send_welcome_email
-from .models import EmailOTP, MarketPrice, ShoppingListItem, UserProfile,Recipe
+from .models import EmailOTP, MarketPrice, PantryItem, ShoppingListItem, UserProfile, Recipe
 from .serializers import (
     EmailOTPResendSerializer,
     EmailOTPVerifySerializer,
@@ -24,6 +26,8 @@ from .serializers import (
     RecipeSerializer,
     ShoppingListItemSerializer,
     ShoppingListSyncSerializer,
+    PantryItemSerializer,
+    resolve_market_price,
 )
 from allauth.socialaccount.providers.google.views import GoogleOAuth2Adapter
 from allauth.socialaccount.providers.oauth2.client import OAuth2Client
@@ -278,6 +282,85 @@ class UserProfileView(generics.RetrieveUpdateAPIView):
         return super().patch(request, *args, **kwargs)
 
 
+class PantryItemViewSet(viewsets.ModelViewSet):
+    serializer_class = PantryItemSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return PantryItem.objects.filter(user=self.request.user).order_by('item_name')
+
+    def create(self, request, *args, **kwargs):
+        payload = self.get_serializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        market_price = payload.validated_data.get('market_price')
+        item_name = payload.validated_data.get('item_name', '')
+        if not market_price:
+            market_price = resolve_market_price(request.user, item_name)
+        if market_price:
+            item_name = market_price.item_name
+
+        lookup = {'market_price': market_price} if market_price else {'item_name__iexact': item_name}
+        defaults = {
+            key: value
+            for key, value in payload.validated_data.items()
+            if key not in {'market_price'}
+        }
+        defaults['market_price'] = market_price
+        defaults['item_name'] = item_name
+        pantry_item, _ = PantryItem.objects.update_or_create(
+            user=request.user,
+            **lookup,
+            defaults=defaults,
+        )
+        return Response(PantryItemSerializer(pantry_item, context={'request': request}).data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='restock')
+    def restock(self, request, pk=None):
+        pantry_item = self.get_object()
+        if pantry_item.market_price:
+            item_name = pantry_item.market_price.item_name
+        else:
+            item_name = pantry_item.item_name
+
+        shopping_item = ShoppingListItem.objects.filter(
+            user=request.user,
+            is_bought=False,
+            market_price=pantry_item.market_price,
+        ).first() if pantry_item.market_price else ShoppingListItem.objects.filter(
+            user=request.user,
+            is_bought=False,
+            item_name__iexact=item_name,
+            market_price__isnull=True,
+        ).first()
+
+        estimated_price = pantry_item.price
+        if not estimated_price and pantry_item.market_price:
+            estimated_price = pantry_item.market_price.price
+
+        if shopping_item:
+            shopping_item.item_name = item_name
+            shopping_item.market_price = pantry_item.market_price
+            shopping_item.quantity = pantry_item.quantity
+            shopping_item.unit = pantry_item.unit
+            shopping_item.estimated_price = int(estimated_price)
+            shopping_item.currency = pantry_item.currency
+            shopping_item.save()
+        else:
+            shopping_item = ShoppingListItem.objects.create(
+                client_id=uuid.uuid4(),
+                user=request.user,
+                market_price=pantry_item.market_price,
+                item_name=item_name,
+                quantity=pantry_item.quantity,
+                unit=pantry_item.unit,
+                estimated_price=int(estimated_price),
+                currency=pantry_item.currency,
+                is_bought=False,
+            )
+
+        return Response(ShoppingListItemSerializer(shopping_item, context={'request': request}).data)
+
+
 class ShoppingListViewSet(viewsets.ModelViewSet):
     serializer_class = ShoppingListItemSerializer
     permission_classes = [IsAuthenticated]
@@ -287,6 +370,54 @@ class ShoppingListViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
+
+    @action(detail=True, methods=['post'], url_path='check-off')
+    @transaction.atomic
+    def check_off(self, request, pk=None):
+        shopping_item = self.get_queryset().filter(Q(id=pk) | Q(client_id=pk)).first()
+        if not shopping_item:
+            return Response({'detail': 'Shopping item not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if not shopping_item.market_price:
+            shopping_item.market_price = resolve_market_price(request.user, shopping_item.item_name)
+
+        item_name = shopping_item.market_price.item_name if shopping_item.market_price else shopping_item.item_name
+        shopping_item.is_bought = True
+        shopping_item.save(update_fields=['is_bought', 'market_price'])
+
+        pantry_item = PantryItem.objects.filter(
+            user=request.user,
+            market_price=shopping_item.market_price,
+        ).first() if shopping_item.market_price else PantryItem.objects.filter(
+            user=request.user,
+            item_name__iexact=item_name,
+            market_price__isnull=True,
+        ).first()
+
+        if pantry_item:
+            pantry_item.market_price = shopping_item.market_price
+            pantry_item.item_name = item_name
+            pantry_item.status = 'plenty'
+            pantry_item.quantity = shopping_item.quantity
+            pantry_item.unit = shopping_item.unit
+            pantry_item.price = shopping_item.estimated_price
+            pantry_item.currency = shopping_item.currency
+            pantry_item.save()
+        else:
+            pantry_item = PantryItem.objects.create(
+                user=request.user,
+                market_price=shopping_item.market_price,
+                item_name=item_name,
+                status='plenty',
+                quantity=shopping_item.quantity,
+                unit=shopping_item.unit,
+                price=shopping_item.estimated_price,
+                currency=shopping_item.currency,
+            )
+
+        return Response({
+            'shopping_item': ShoppingListItemSerializer(shopping_item, context={'request': request}).data,
+            'pantry_item': PantryItemSerializer(pantry_item, context={'request': request}).data,
+        })
 
     @action(detail=False, methods=['post'], url_path='sync')
     def sync(self, request):
@@ -304,6 +435,14 @@ class ShoppingListViewSet(viewsets.ModelViewSet):
                 for key, value in item.items()
                 if key not in {'client_id', 'is_deleted'}
             }
+            market_price_id = item.get('market_price')
+            if market_price_id:
+                try:
+                    defaults['market_price'] = MarketPrice.objects.get(id=market_price_id)
+                except MarketPrice.DoesNotExist:
+                    defaults['market_price'] = None
+            elif defaults.get('item_name'):
+                defaults['market_price'] = resolve_market_price(request.user, defaults['item_name'])
             ShoppingListItem.objects.update_or_create(
                 user=request.user,
                 client_id=client_id,

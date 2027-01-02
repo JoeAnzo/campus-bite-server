@@ -222,13 +222,20 @@ class UserProfile(models.Model):
 class ShoppingListItem(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     client_id = models.UUIDField(db_index=True)
+    market_price = models.ForeignKey(
+        "MarketPrice",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="shopping_items",
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="shopping_items",
     )
     item_name = models.CharField(max_length=150)
-    quantity = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
+    quantity = models.DecimalField(max_digits=10, decimal_places=2, default=1)
     unit = models.CharField(max_length=50, choices=MarketUnit.choices)
     estimated_price = models.PositiveIntegerField(default=0, blank=True)
     currency = models.CharField(max_length=10, default="UGX")
@@ -241,6 +248,42 @@ class ShoppingListItem(models.Model):
             models.UniqueConstraint(
                 fields=["user", "client_id"],
                 name="unique_user_client_item",
+            ),
+        ]
+
+
+class PantryItem(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="pantry_items",
+    )
+    market_price = models.ForeignKey(
+        "MarketPrice",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pantry_items",
+    )
+    item_name = models.CharField(max_length=150)
+    status = models.CharField(
+        max_length=20,
+        choices=[("plenty", "Plenty"), ("low", "Low"), ("out", "Out")],
+        default="plenty",
+    )
+    quantity = models.DecimalField(max_digits=10, decimal_places=2, default=1)
+    unit = models.CharField(max_length=30, choices=MarketUnit.choices, default=MarketUnit.PIECE)
+    price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    currency = models.CharField(max_length=10, default="UGX")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "market_price"],
+                condition=models.Q(market_price__isnull=False),
+                name="unique_user_market_pantry_item",
             ),
         ]
 

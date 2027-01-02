@@ -5,7 +5,7 @@ from django.conf import settings
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from urllib.parse import urlencode
-from .models import MarketPrice, MarketUnit, ShoppingListItem, UserProfile
+from .models import MarketPrice, MarketUnit, PantryItem, ShoppingListItem, UserProfile
 from decimal import Decimal
 from rest_framework import serializers
 from .models import Ingredient, MarketPrice, Recipe, RecipeIngredient
@@ -163,20 +163,84 @@ class UserProfileSerializer(serializers.ModelSerializer):
         return social.provider if social else 'email'
 
 
+def resolve_market_price(user, item_name):
+    if not item_name:
+        return None
+    name = item_name.strip()
+    if not name:
+        return None
+    return (
+        MarketPrice.objects.filter(user=user, item_name__iexact=name).first()
+        or MarketPrice.objects.filter(user__isnull=True, item_name__iexact=name).first()
+    )
+
+
 class ShoppingListItemSerializer(serializers.ModelSerializer):
+    display_name = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
+    category = serializers.SerializerMethodField()
+
     class Meta:
         model = ShoppingListItem
         fields = [
-            'id', 'client_id', 'item_name', 'quantity', 'unit', 'estimated_price',
-            'currency', 'is_bought', 'created_at', 'updated_at',
+            'id', 'client_id', 'market_price', 'item_name', 'display_name',
+            'quantity', 'unit', 'estimated_price', 'currency', 'is_bought',
+            'image_url', 'category', 'created_at', 'updated_at',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'display_name', 'image_url', 'category', 'created_at', 'updated_at']
+
+    def get_display_name(self, obj):
+        return obj.market_price.item_name if obj.market_price else obj.item_name
+
+    def get_image_url(self, obj):
+        return obj.market_price.image_url if obj.market_price else None
+
+    def get_category(self, obj):
+        return obj.market_price.category if obj.market_price else 'Other'
+
+    def create(self, validated_data):
+        request = self.context.get('request')
+        if not validated_data.get('market_price') and request:
+            validated_data['market_price'] = resolve_market_price(request.user, validated_data.get('item_name'))
+        return super().create(validated_data)
+
+
+class PantryItemSerializer(serializers.ModelSerializer):
+    display_name = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
+    category = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PantryItem
+        fields = [
+            'id', 'market_price', 'item_name', 'display_name', 'status',
+            'quantity', 'unit', 'price', 'currency', 'image_url', 'category', 'updated_at',
+        ]
+        read_only_fields = ['id', 'display_name', 'image_url', 'category', 'updated_at']
+
+    def get_display_name(self, obj):
+        return obj.market_price.item_name if obj.market_price else obj.item_name
+
+    def get_image_url(self, obj):
+        return obj.market_price.image_url if obj.market_price else None
+
+    def get_category(self, obj):
+        return obj.market_price.category if obj.market_price else 'Other'
+
+    def create(self, validated_data):
+        request = self.context.get('request')
+        if not validated_data.get('market_price') and request:
+            validated_data['market_price'] = resolve_market_price(request.user, validated_data.get('item_name'))
+        if validated_data.get('market_price') and not validated_data.get('item_name'):
+            validated_data['item_name'] = validated_data['market_price'].item_name
+        return super().create(validated_data)
 
 
 class ShoppingListSyncItemSerializer(serializers.Serializer):
     client_id = serializers.UUIDField()
+    market_price = serializers.UUIDField(required=False, allow_null=True)
     item_name = serializers.CharField(max_length=150, required=False)
-    quantity = serializers.IntegerField(min_value=1, required=False)
+    quantity = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=1, required=False)
     unit = serializers.ChoiceField(choices=MarketUnit.choices, required=False)
     estimated_price = serializers.IntegerField(min_value=0, required=False)
     currency = serializers.CharField(max_length=10, required=False, default='UGX')
